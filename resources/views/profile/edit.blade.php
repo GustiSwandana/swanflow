@@ -414,12 +414,12 @@
         </form>
     </div>
 
-    <!-- 5. SECTION FACE ID / BIOMETRIK -->
+    <!-- 5. SECTION FACE ID / BIOMETRIK (PURE M-BANKING DEVICE LOGIN) -->
     <div class="liquid-card rounded-[26px] p-5.5 bg-white/80 dark:bg-slate-900/75 border border-white/60 dark:border-white/10 shadow-sm backdrop-blur-2xl transition-colors">
         <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-100 dark:border-slate-800/80">
             <div class="flex items-center gap-3">
                 <div class="w-9 h-9 rounded-[16px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0 shadow-2xs">
-                    <svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <svg aria-hidden="true" class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M4 8V6a2 2 0 0 1 2-2h2" />
                         <path d="M4 16v2a2 2 0 0 0 2 2h2" />
                         <path d="M16 4h2a2 2 0 0 1 2 2v2" />
@@ -431,38 +431,65 @@
                     </svg>
                 </div>
                 <div>
-                    <h3 class="text-sm font-black text-slate-900 dark:text-white">Face ID & Biometrik</h3>
-                    <p id="face-id-profile-sub" class="text-[11px] font-semibold text-slate-400 dark:text-slate-500">Masuk cepat menggunakan sensor wajah iPhone / Biometrik Android</p>
+                    <h3 class="text-sm font-black text-slate-900 dark:text-white">Login Face ID / Biometrik</h3>
+                    <p id="face-id-profile-sub" class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Masuk cepat langsung dari perangkat ini seperti m-banking</p>
                 </div>
             </div>
-            <span class="inline-flex items-center px-2.5 py-0.5 rounded-[14px] text-[10px] font-black {{ $biometricCredentials->isNotEmpty() ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30' : 'bg-slate-100 dark:bg-slate-800 text-slate-500' }}">
-                {{ $biometricCredentials->isNotEmpty() ? 'Aktif' : 'Belum Aktif' }}
-            </span>
+            @if(($currentDeviceBiometric ?? null) && $currentDeviceBiometric->hasCryptographicKey())
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-[14px] text-[10px] font-black bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
+                    Aktif di HP Ini
+                </span>
+            @elseif(($currentDeviceBiometric ?? null))
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-[14px] text-[10px] font-black bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 shrink-0">
+                    Perlu Perbarui
+                </span>
+            @else
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-[14px] text-[10px] font-black bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
+                    Belum Aktif
+                </span>
+            @endif
+        </div>
+
+        <!-- M-Banking Device-Bound Security Info -->
+        <div class="p-3.5 mb-4 bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-900/50 rounded-[20px] text-[11px] font-medium text-slate-600 dark:text-slate-300 leading-relaxed">
+            Login Face ID terikat khusus pada sensor biometrik lokal perangkat ini dengan verifikasi kriptografi penuh (tidak menggunakan autofill passkey lintas perangkat).
         </div>
 
         <!-- Registered Devices List -->
         @if($biometricCredentials->isNotEmpty())
             <div class="space-y-2 mb-4">
-                <span class="text-[10px] font-black text-slate-400 block uppercase tracking-wider">Perangkat Terdaftar:</span>
+                <span class="text-[10px] font-black text-slate-500 dark:text-slate-400 block uppercase tracking-wider">Perangkat Terdaftar:</span>
                 @foreach($biometricCredentials as $cred)
-                    <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-slate-100/70 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-xs backdrop-blur-md">
-                        <div class="flex items-center gap-3">
+                    @php
+                        $isThisDevice = isset($currentDeviceBiometric) && $currentDeviceBiometric && $currentDeviceBiometric->id === $cred->id;
+                        $isLegacyKey = ! $cred->hasCryptographicKey();
+                    @endphp
+                    <div class="flex items-center justify-between p-3.5 rounded-[20px] bg-slate-100/70 dark:bg-slate-800/60 border {{ $isThisDevice ? 'border-emerald-500/40' : 'border-slate-200/80 dark:border-slate-700/80' }} text-xs backdrop-blur-md">
+                        <div class="flex items-center gap-3 min-w-0">
                             <div class="w-8 h-8 rounded-[14px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-500/20">
-                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                <svg aria-hidden="true" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                                     <rect x="5" y="2" width="14" height="20" rx="3" ry="3"/>
                                     <line x1="12" y1="18" x2="12.01" y2="18"/>
                                 </svg>
                             </div>
-                            <div>
-                                <span class="font-bold text-slate-900 dark:text-slate-100 block">{{ $cred->device_name }}</span>
-                                <span class="text-[10px] font-medium text-slate-400 block">Terakhir dipakai: {{ $cred->last_used_at ? $cred->last_used_at->diffForHumans() : 'Belum pernah' }}</span>
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <span class="font-bold text-slate-900 dark:text-slate-100 truncate">{{ $cred->device_name }}</span>
+                                    @if($isThisDevice)
+                                        <span class="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">Perangkat Ini</span>
+                                    @endif
+                                    @if($isLegacyKey)
+                                        <span class="text-[9px] font-black px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">Versi Lama</span>
+                                    @endif
+                                </div>
+                                <span class="text-[10px] font-medium text-slate-500 dark:text-slate-400 block">Terakhir dipakai: {{ $cred->last_used_at ? $cred->last_used_at->diffForHumans() : 'Belum pernah' }}</span>
                             </div>
                         </div>
-                        <form action="{{ route('faceid.destroy', $cred) }}" method="POST" onsubmit="return confirm('Hapus kredensial Face ID untuk perangkat ini?')">
+                        <form action="{{ route('faceid.destroy', $cred) }}" method="POST" onsubmit="return confirmRemoveBiometric('{{ $cred->credential_id }}')">
                             @csrf
                             @method('DELETE')
-                            <button type="submit" aria-label="Hapus Face ID" class="w-8 h-8 rounded-[12px] flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 active:scale-95 transition-all">
-                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                            <button type="submit" aria-label="Nonaktifkan Face ID di {{ $cred->device_name }}" class="min-w-[44px] min-h-[44px] w-10 h-10 rounded-[14px] flex items-center justify-center text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/10 active:scale-95 transition-all cursor-pointer">
+                                <svg aria-hidden="true" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/>
                                 </svg>
                             </button>
@@ -472,13 +499,13 @@
             </div>
         @endif
 
-        <!-- Register Face ID Button -->
+        <!-- Activate / Refresh Face ID Button -->
         <div>
-            <button type="button" 
+            <button type="button"
                     id="btn-register-face-id"
-                    onclick="registerFaceId()" 
-                    class="w-full min-h-[46px] py-3 px-4 rounded-[20px] bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs shadow-lg shadow-emerald-600/30 ios-press active:scale-98 transition-all flex items-center justify-center gap-2 border border-white/20 cursor-pointer">
-                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    onclick="registerFaceId()"
+                    class="w-full min-h-[46px] py-3 px-4 rounded-[20px] bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs shadow-lg shadow-emerald-600/30 ios-press active:scale-98 transition-all flex items-center justify-center gap-2 border border-white/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                <svg aria-hidden="true" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M4 8V6a2 2 0 0 1 2-2h2" />
                     <path d="M4 16v2a2 2 0 0 0 2 2h2" />
                     <path d="M16 4h2a2 2 0 0 1 2 2v2" />
@@ -488,9 +515,11 @@
                     <path d="M9.5 15a3.5 3.5 0 0 0 5 0" />
                     <path d="M12 11v2" />
                 </svg>
-                <span id="btn-register-face-text">Daftarkan Face ID di Perangkat Ini</span>
+                <span id="btn-register-face-text">
+                    {{ ($currentDeviceBiometric ?? null) && $currentDeviceBiometric->hasCryptographicKey() ? 'Perbarui Face ID di Perangkat Ini' : 'Aktifkan Login Face ID di Perangkat Ini' }}
+                </span>
             </button>
-            <p id="face-id-register-feedback" class="text-[11px] font-semibold text-center text-slate-400 mt-2 hidden"></p>
+            <p id="face-id-register-feedback" role="status" aria-live="polite" class="text-[11px] font-semibold text-center text-slate-500 dark:text-slate-400 mt-2 hidden"></p>
         </div>
     </div>
 
@@ -522,157 +551,325 @@
 </div>
 
 <script>
-    function hexToBytes(hex) {
-        const bytes = new Uint8Array(hex.length / 2);
-        for (let i = 0; i < hex.length; i += 2) {
-            bytes[i / 2] = parseInt(hex.substr(i, 2), 16);
+    const DEVICE_BIO_STORAGE_KEY = 'swanflow_device_bio_id';
+    const HAS_CURRENT_DEVICE_BIO = {{ (($currentDeviceBiometric ?? null) && $currentDeviceBiometric->hasCryptographicKey()) ? 'true' : 'false' }};
+
+    function base64UrlToUint8Array(base64Url) {
+        if (!base64Url) return new Uint8Array(0);
+        let base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+        while (base64.length % 4 !== 0) {
+            base64 += '=';
+        }
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
         }
         return bytes;
     }
 
-    function bufferToBase64(buffer) {
+    function bufferToBase64Url(buffer) {
         const bytes = new Uint8Array(buffer);
         let binary = '';
         for (let i = 0; i < bytes.byteLength; i++) {
             binary += String.fromCharCode(bytes[i]);
         }
-        return btoa(binary);
+        return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const isAndroid = /Android/.test(navigator.userAgent);
 
-    document.addEventListener('DOMContentLoaded', () => {
-        if (!isIOS) {
-            const btnText = document.getElementById('btn-register-face-text');
-            if (btnText) {
-                btnText.textContent = isAndroid 
-                    ? 'Daftarkan Sidik Jari / Biometrik di Android Ini' 
-                    : 'Daftarkan Biometrik di Perangkat Ini';
+    function confirmRemoveBiometric(credentialId) {
+        if (!confirm('Nonaktifkan login biometrik pada perangkat ini?')) {
+            return false;
+        }
+        try {
+            if (localStorage.getItem(DEVICE_BIO_STORAGE_KEY) === credentialId) {
+                localStorage.removeItem(DEVICE_BIO_STORAGE_KEY);
             }
-            const subText = document.getElementById('face-id-profile-sub');
+        } catch (e) {}
+        return true;
+    }
+
+    function setRegisterFeedback(text, tone = 'info') {
+        const feedback = document.getElementById('face-id-register-feedback');
+        if (!feedback) return;
+        feedback.classList.remove('hidden', 'text-rose-500', 'text-emerald-600', 'dark:text-emerald-400', 'text-slate-500', 'dark:text-slate-400');
+        if (tone === 'error') {
+            feedback.classList.add('text-rose-500');
+        } else if (tone === 'success') {
+            feedback.classList.add('text-emerald-600', 'dark:text-emerald-400');
+        } else {
+            feedback.classList.add('text-slate-500', 'dark:text-slate-400');
+        }
+        feedback.textContent = text;
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        const btn = document.getElementById('btn-register-face-id');
+        const btnText = document.getElementById('btn-register-face-text');
+        const subText = document.getElementById('face-id-profile-sub');
+
+        if (!isIOS) {
+            if (btnText) {
+                btnText.textContent = HAS_CURRENT_DEVICE_BIO
+                    ? (isAndroid ? 'Perbarui Sidik Jari di Android Ini' : 'Perbarui Login Biometrik di Perangkat Ini')
+                    : (isAndroid ? 'Aktifkan Login Sidik Jari di Android Ini' : 'Aktifkan Login Biometrik di Perangkat Ini');
+            }
             if (subText) {
                 subText.textContent = isAndroid
-                    ? 'Masuk cepat menggunakan sensor sidik jari atau biometrik Android'
-                    : 'Masuk cepat menggunakan sensor biometrik atau passkey perangkat';
+                    ? 'Masuk cepat langsung dengan sensor sidik jari Android seperti m-banking'
+                    : 'Masuk cepat langsung dengan sensor biometrik perangkat ini';
             }
         }
-    });
 
-    async function registerFaceId() {
-        const feedback = document.getElementById('face-id-register-feedback');
-        const btn = document.getElementById('btn-register-face-id');
-
-        feedback.classList.remove('hidden', 'text-rose-500', 'text-emerald-500');
-        feedback.classList.add('text-slate-400');
-        feedback.textContent = isIOS ? 'Menyiapkan Face ID...' : 'Menyiapkan sensor biometrik...';
-
-        if (!window.PublicKeyCredential) {
-            feedback.classList.remove('text-slate-400');
-            feedback.classList.add('text-rose-500');
-            feedback.textContent = !window.isSecureContext
-                ? 'Sensor biometrik dinonaktifkan browser karena web dibuka via HTTP biasa (bukan HTTPS). Buka via HTTPS atau gunakan PIN 6-Digit.'
-                : 'Browser ini tidak mendukung sensor biometrik WebAuthn.';
+        // Gate button gracefully if browser/device lacks a local biometric hardware sensor
+        if (!window.PublicKeyCredential || !window.isSecureContext) {
+            if (btn) btn.disabled = true;
+            setRegisterFeedback(
+                !window.isSecureContext
+                    ? 'Login biometrik memerlukan koneksi HTTPS yang aman.'
+                    : 'Browser ini tidak mendukung sensor biometrik lokal.',
+                'error'
+            );
             return;
         }
 
         try {
-            // 1. Fetch registration challenge
+            if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+                const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+                if (!available && btn) {
+                    btn.disabled = true;
+                    setRegisterFeedback('Perangkat ini tidak memiliki sensor Face ID / Sidik Jari aktif.', 'info');
+                }
+            }
+        } catch (e) {}
+    });
+
+    function buildCreationOptions(data) {
+        const optionsJson = {
+            challenge: data.challenge_b64url,
+            rp: data.rp,
+            user: {
+                id: data.user.id_b64url,
+                name: data.user.name,
+                displayName: data.user.displayName
+            },
+            pubKeyCredParams: data.pubKeyCredParams || [
+                { type: 'public-key', alg: -7 },
+                { type: 'public-key', alg: -257 }
+            ],
+            excludeCredentials: (data.excludeCredentials || []).map((cred) => ({
+                type: 'public-key',
+                id: cred.id,
+                transports: Array.isArray(cred.transports) && cred.transports.length > 0 ? cred.transports : ['internal']
+            })),
+            authenticatorSelection: data.authenticatorSelection || {
+                authenticatorAttachment: 'platform',
+                residentKey: 'discouraged',
+                requireResidentKey: false,
+                userVerification: 'required'
+            },
+            hints: data.hints || ['client-device'],
+            attestation: data.attestation || 'none',
+            timeout: data.timeout || 60000
+        };
+
+        if (typeof PublicKeyCredential !== 'undefined' && typeof PublicKeyCredential.parseCreationOptionsFromJSON === 'function') {
+            return PublicKeyCredential.parseCreationOptionsFromJSON(optionsJson);
+        }
+
+        return {
+            challenge: base64UrlToUint8Array(optionsJson.challenge),
+            rp: optionsJson.rp,
+            user: {
+                id: base64UrlToUint8Array(optionsJson.user.id),
+                name: optionsJson.user.name,
+                displayName: optionsJson.user.displayName
+            },
+            pubKeyCredParams: optionsJson.pubKeyCredParams,
+            excludeCredentials: optionsJson.excludeCredentials.map((cred) => ({
+                type: 'public-key',
+                id: base64UrlToUint8Array(cred.id),
+                transports: cred.transports
+            })),
+            authenticatorSelection: optionsJson.authenticatorSelection,
+            hints: optionsJson.hints,
+            attestation: optionsJson.attestation,
+            timeout: optionsJson.timeout
+        };
+    }
+
+    async function registerFaceId() {
+        const btn = document.getElementById('btn-register-face-id');
+        const bioLabel = isIOS ? 'Face ID' : (isAndroid ? 'Sidik Jari' : 'Biometrik');
+
+        if (!window.PublicKeyCredential) {
+            setRegisterFeedback(
+                !window.isSecureContext
+                    ? 'Sensor biometrik dinonaktifkan browser karena web dibuka via HTTP biasa (bukan HTTPS).'
+                    : 'Browser ini tidak mendukung sensor biometrik lokal.',
+                'error'
+            );
+            return;
+        }
+
+        if (btn) btn.disabled = true;
+        setRegisterFeedback('Menyiapkan aktivasi ' + bioLabel + ' untuk perangkat ini...', 'info');
+
+        let data;
+        try {
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
             const res = await fetch('{{ route("faceid.register.challenge") }}', {
                 method: 'POST',
+                credentials: 'same-origin',
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                    'X-CSRF-TOKEN': csrfToken
                 }
             });
 
             if (!res.ok) {
-                throw new Error('Gagal mendapatkan sesi pendaftaran.');
+                throw new Error('Gagal mendapatkan sesi aktivasi biometrik.');
             }
 
-            const data = await res.json();
-            feedback.textContent = isIOS 
-                ? 'Pindai wajah Anda saat dialog sensor iPhone muncul...' 
-                : (isAndroid ? 'Sentuh sensor sidik jari atau pindai wajah saat dialog sistem Android muncul...' : 'Verifikasi pada dialog keamanan perangkat Anda...');
+            data = await res.json();
+        } catch (err) {
+            setRegisterFeedback(err.message || 'Gagal menghubungi server.', 'error');
+            if (btn) btn.disabled = false;
+            return;
+        }
 
-            const challengeBytes = hexToBytes(data.challenge);
-            const userIdBytes = new TextEncoder().encode(data.user.id);
+        setRegisterFeedback(
+            isIOS
+                ? 'Pindai wajah Anda saat sensor Face ID iPhone muncul...'
+                : (isAndroid ? 'Sentuh sensor sidik jari atau biometrik Android Anda...' : 'Selesaikan verifikasi biometrik perangkat Anda...'),
+            'info'
+        );
 
-            const credential = await navigator.credentials.create({
-                publicKey: {
-                    challenge: challengeBytes,
-                    rp: data.rp,
-                    user: {
-                        id: userIdBytes,
-                        name: data.user.name,
-                        displayName: data.user.displayName
-                    },
-                    pubKeyCredParams: [
-                        { type: 'public-key', alg: -7 },   // ES256 (NIST P-256)
-                        { type: 'public-key', alg: -257 }, // RS256
-                        { type: 'public-key', alg: -8 },   // Ed25519
-                        { type: 'public-key', alg: -37 }   // PS256
-                    ],
-                    authenticatorSelection: {
-                        authenticatorAttachment: 'platform',
-                        residentKey: 'preferred',
-                        userVerification: 'preferred'
-                    },
-                    timeout: 60000
+        let credential;
+        try {
+            const publicKey = buildCreationOptions(data);
+            credential = await navigator.credentials.create({ publicKey });
+        } catch (err) {
+            if (err.name === 'InvalidStateError') {
+                setRegisterFeedback(bioLabel + ' perangkat ini sudah terdaftar sebelumnya. Hapus entri lama terlebih dahulu jika ingin mendaftar ulang.', 'error');
+            } else if (err.name === 'NotAllowedError' || err.name === 'AbortError') {
+                setRegisterFeedback('Aktivasi ' + bioLabel + ' dibatalkan atau waktu habis.', 'info');
+            } else if (err.name === 'SecurityError') {
+                setRegisterFeedback('Domain atau HTTPS tidak valid untuk sensor biometrik.', 'error');
+            } else {
+                setRegisterFeedback(err.message || ('Terjadi kesalahan pada aktivasi ' + bioLabel + '.'), 'error');
+            }
+            if (btn) btn.disabled = false;
+            return;
+        }
+
+        if (!credential || !credential.response) {
+            setRegisterFeedback('Respons biometrik perangkat tidak lengkap.', 'error');
+            if (btn) btn.disabled = false;
+            return;
+        }
+
+        setRegisterFeedback('Memverifikasi kunci keamanan perangkat...', 'info');
+
+        const encoded = typeof credential.toJSON === 'function' ? credential.toJSON() : null;
+        const credentialId = encoded?.id || credential.id;
+        const clientDataJson = encoded?.response?.clientDataJSON || bufferToBase64Url(credential.response.clientDataJSON);
+        const attestationObject = encoded?.response?.attestationObject
+            || (credential.response.attestationObject ? bufferToBase64Url(credential.response.attestationObject) : null);
+
+        let fallbackPublicKey = null;
+        let fallbackAlg = -7;
+        try {
+            if (typeof credential.response.getPublicKey === 'function') {
+                const spki = credential.response.getPublicKey();
+                if (spki) fallbackPublicKey = bufferToBase64Url(spki);
+            }
+            if (typeof credential.response.getPublicKeyAlgorithm === 'function') {
+                const alg = credential.response.getPublicKeyAlgorithm();
+                if (typeof alg === 'number') fallbackAlg = alg;
+            }
+        } catch (e) {}
+
+        let transports = ['internal'];
+        try {
+            if (typeof credential.response.getTransports === 'function') {
+                const detected = credential.response.getTransports();
+                if (Array.isArray(detected) && detected.length > 0) {
+                    transports = detected;
                 }
+            }
+        } catch (e) {}
+
+        let deviceName = 'Perangkat Biometrik';
+        if (isIOS) {
+            deviceName = /iPad/.test(navigator.userAgent) ? 'iPad (Face ID / Touch ID)' : 'iPhone (Face ID)';
+        } else if (isAndroid) {
+            deviceName = 'Android (Sidik Jari / Biometrik)';
+        } else if (/Mac/.test(navigator.platform)) {
+            deviceName = 'Mac (Touch ID)';
+        } else if (/Win/.test(navigator.platform)) {
+            deviceName = 'Windows (Hello)';
+        }
+
+        // Segregated server verification try/catch with Signal API cleanup on server failure
+        try {
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
+            const verifyRes = await fetch('{{ route("faceid.register.verify") }}', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken
+                },
+                body: JSON.stringify({
+                    credential_id: credentialId,
+                    device_name: deviceName,
+                    client_data_json: clientDataJson,
+                    attestation_object: attestationObject,
+                    public_key: fallbackPublicKey,
+                    public_key_alg: fallbackAlg,
+                    transports: transports
+                })
             });
 
-            if (credential) {
-                feedback.textContent = 'Menyimpan kredensial biometrik...';
+            const result = await verifyRes.json();
 
-                let clientDataJson = '';
-                if (credential.response && credential.response.clientDataJSON) {
-                    clientDataJson = bufferToBase64(credential.response.clientDataJSON);
-                }
-
-                let deviceName = 'Perangkat Biometrik';
-                if (isIOS) {
-                    deviceName = 'iPhone (Face ID)';
-                } else if (isAndroid) {
-                    deviceName = 'Android (Biometrik / Sidik Jari)';
-                }
-
-                const verifyRes = await fetch('{{ route("faceid.register.verify") }}', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json',
-                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
-                    },
-                    body: JSON.stringify({
-                        credential_id: credential.id,
-                        device_name: deviceName,
-                        client_data_json: clientDataJson
-                    })
-                });
-
-                const result = await verifyRes.json();
-
-                if (verifyRes.ok && result.success) {
-                    feedback.classList.remove('text-slate-400');
-                    feedback.classList.add('text-emerald-500');
-                    feedback.textContent = isIOS 
-                        ? 'Berhasil! Face ID aktif pada perangkat iPhone ini.' 
-                        : (isAndroid ? 'Berhasil! Sidik Jari / Biometrik aktif pada perangkat Android ini.' : 'Berhasil! Biometrik aktif pada perangkat ini.');
-                    setTimeout(() => window.location.reload(), 1000);
-                } else {
-                    throw new Error(result.message || 'Gagal menyimpan kredensial biometrik.');
-                }
+            if (verifyRes.ok && result.success) {
+                try {
+                    localStorage.setItem(DEVICE_BIO_STORAGE_KEY, result.credential_id || credentialId);
+                } catch (e) {}
+                setRegisterFeedback('Berhasil! Login ' + bioLabel + ' kini aktif khusus di perangkat ini.', 'success');
+                setTimeout(() => window.location.reload(), 900);
+                return;
             }
-        } catch (err) {
-            feedback.classList.remove('text-slate-400');
-            feedback.classList.add('text-rose-500');
-            if (err.name === 'NotAllowedError') {
-                feedback.textContent = 'Pendaftaran dibatalkan atau waktu habis.';
-            } else {
-                feedback.textContent = err.message || (isIOS ? 'Terjadi kesalahan pada registrasi Face ID.' : 'Terjadi kesalahan pada registrasi biometrik.');
+
+            if (typeof PublicKeyCredential.signalUnknownCredential === 'function' && data?.rp?.id) {
+                try {
+                    await PublicKeyCredential.signalUnknownCredential({
+                        rpId: data.rp.id,
+                        credentialId: credentialId
+                    });
+                } catch (e) {}
             }
+
+            setRegisterFeedback(result.message || 'Gagal menyimpan kredensial biometrik.', 'error');
+        } catch (serverErr) {
+            if (typeof PublicKeyCredential.signalUnknownCredential === 'function' && data?.rp?.id) {
+                try {
+                    await PublicKeyCredential.signalUnknownCredential({
+                        rpId: data.rp.id,
+                        credentialId: credentialId
+                    });
+                } catch (e) {}
+            }
+            setRegisterFeedback('Koneksi ke server terputus saat memverifikasi biometrik.', 'error');
+        } finally {
+            if (btn) btn.disabled = false;
         }
     }
 

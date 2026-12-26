@@ -9,6 +9,7 @@ use App\Models\Transaction;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class BudgetController extends Controller
@@ -28,8 +29,8 @@ class BudgetController extends Controller
             $parsedDate = now();
         }
 
-        $startOfMonth = $parsedDate->copy()->startOfMonth()->format('Y-m-d 00:00:00');
-        $endOfMonth = $parsedDate->copy()->endOfMonth()->format('Y-m-d 23:59:59');
+        $startOfMonth = $parsedDate->copy()->startOfMonth()->toDateString();
+        $endOfMonth = $parsedDate->copy()->endOfMonth()->toDateString();
 
         // Retrieve budgets for the user:
         // Either custom date range active for the selected month, or matching month, or recurring defaults (month is null and start_date is null)
@@ -50,16 +51,34 @@ class BudgetController extends Controller
             ->with('category')
             ->get();
 
-        // Calculate actual expense spending per category based on each budget's specific timeframe
-        $budgets = $budgets->map(function ($b) use ($user, $startOfMonth, $endOfMonth) {
+        // Batch actual expense spending per unique date range to prevent N+1 queries
+        $spentByRangeAndCategory = [];
+        $groupedRanges = $budgets->groupBy(function ($b) use ($startOfMonth, $endOfMonth) {
             $rangeStart = $b->start_date ? $b->start_date->toDateString() : $startOfMonth;
             $rangeEnd = $b->end_date ? $b->end_date->toDateString() : $endOfMonth;
 
-            $spent = (float) Transaction::where('user_id', $user->id)
+            return $rangeStart.'|'.$rangeEnd;
+        });
+
+        foreach ($groupedRanges as $rangeKey => $rangeBudgets) {
+            [$rangeStart, $rangeEnd] = explode('|', $rangeKey);
+            $categoryIds = $rangeBudgets->pluck('category_id')->unique()->values()->all();
+
+            $spentByRangeAndCategory[$rangeKey] = Transaction::where('user_id', $user->id)
                 ->where('type', TransactionType::Expense)
-                ->where('category_id', $b->category_id)
+                ->whereIn('category_id', $categoryIds)
                 ->whereBetween('date', [$rangeStart, $rangeEnd])
-                ->sum('amount');
+                ->select('category_id', DB::raw('SUM(amount) as total_spent'))
+                ->groupBy('category_id')
+                ->pluck('total_spent', 'category_id')
+                ->all();
+        }
+
+        $budgets = $budgets->map(function ($b) use ($startOfMonth, $endOfMonth, $spentByRangeAndCategory) {
+            $rangeKey = ($b->start_date ? $b->start_date->toDateString() : $startOfMonth)
+                .'|'.($b->end_date ? $b->end_date->toDateString() : $endOfMonth);
+
+            $spent = (float) ($spentByRangeAndCategory[$rangeKey][$b->category_id] ?? 0);
 
             $b->spent = $spent;
             $b->remaining = max(0, (float) $b->amount - $b->spent);

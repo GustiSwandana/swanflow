@@ -35,17 +35,32 @@ class DebtController extends Controller
             }
         }
 
+        $isFiltered = ($request->filled('type') && in_array($request->query('type'), ['debt', 'receivable']))
+            || ($request->filled('status') && in_array($request->query('status'), ['unpaid', 'paid']));
+
         $debts = $query->orderBy('created_at', 'desc')->get();
 
-        // Calculate summaries
-        $allDebts = $user->debts()->get();
-        $totalReceivables = $allDebts->where('type', 'receivable')
-            ->whereIn('status', ['unpaid', 'partially_paid'])
-            ->sum(fn ($item) => $item->remaining_amount);
+        // Calculate summaries without redundant full-table fetch
+        if (! $isFiltered) {
+            $totalReceivables = $debts->where('type', 'receivable')
+                ->whereIn('status', ['unpaid', 'partially_paid'])
+                ->sum(fn ($item) => $item->remaining_amount);
 
-        $totalDebts = $allDebts->where('type', 'debt')
-            ->whereIn('status', ['unpaid', 'partially_paid'])
-            ->sum(fn ($item) => $item->remaining_amount);
+            $totalDebts = $debts->where('type', 'debt')
+                ->whereIn('status', ['unpaid', 'partially_paid'])
+                ->sum(fn ($item) => $item->remaining_amount);
+        } else {
+            $summary = $user->debts()
+                ->whereIn('status', ['unpaid', 'partially_paid'])
+                ->selectRaw("
+                    COALESCE(SUM(CASE WHEN type = 'receivable' AND amount > paid_amount THEN amount - paid_amount ELSE 0 END), 0) as total_receivables,
+                    COALESCE(SUM(CASE WHEN type = 'debt' AND amount > paid_amount THEN amount - paid_amount ELSE 0 END), 0) as total_debts
+                ")
+                ->first();
+
+            $totalReceivables = (float) ($summary->total_receivables ?? 0);
+            $totalDebts = (float) ($summary->total_debts ?? 0);
+        }
 
         $wallets = $user->wallets()->get();
 

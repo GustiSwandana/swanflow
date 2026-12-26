@@ -42,8 +42,10 @@ class InvestmentController extends Controller
             ->orderBy('id', 'desc')
             ->get();
 
-        // Calculate summary statistics for active investments
-        $allActive = $user->investments()->where('status', 'active')->with('transactions')->get();
+        // Reuse already-fetched collection on the default active unfiltered view to avoid duplicate query
+        $allActive = ($status === 'active' && $type === 'all')
+            ? $investments
+            : $user->investments()->where('status', 'active')->with('transactions')->get();
         $totalPortfolioValue = (float) $allActive->sum('current_value');
         $totalInvested = (float) $allActive->sum(fn ($inv) => $inv->total_invested);
         $totalDeposited = (float) $allActive->sum(fn ($inv) => $inv->total_deposited);

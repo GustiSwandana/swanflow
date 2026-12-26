@@ -95,15 +95,34 @@ class DashboardController extends Controller
             ->get();
 
         if ($configuredBudgets->isNotEmpty()) {
-            $categoryBudgets = $configuredBudgets->map(function ($b) use ($user, $startOfMonth, $endOfMonth) {
+            // Batch expense totals by unique date range to eliminate N+1 queries
+            $spentByRangeAndCategory = [];
+            $groupedRanges = $configuredBudgets->groupBy(function ($b) use ($startOfMonth, $endOfMonth) {
                 $rangeStart = $b->start_date ? $b->start_date->toDateString() : $startOfMonth;
                 $rangeEnd = $b->end_date ? $b->end_date->toDateString() : $endOfMonth;
 
-                $spent = (float) Transaction::where('user_id', $user->id)
+                return $rangeStart.'|'.$rangeEnd;
+            });
+
+            foreach ($groupedRanges as $rangeKey => $rangeBudgets) {
+                [$rangeStart, $rangeEnd] = explode('|', $rangeKey);
+                $categoryIds = $rangeBudgets->pluck('category_id')->unique()->values()->all();
+
+                $spentByRangeAndCategory[$rangeKey] = Transaction::where('user_id', $user->id)
                     ->where('type', TransactionType::Expense)
-                    ->where('category_id', $b->category_id)
+                    ->whereIn('category_id', $categoryIds)
                     ->whereBetween('date', [$rangeStart, $rangeEnd])
-                    ->sum('amount');
+                    ->select('category_id', DB::raw('SUM(amount) as total_spent'))
+                    ->groupBy('category_id')
+                    ->pluck('total_spent', 'category_id')
+                    ->all();
+            }
+
+            $categoryBudgets = $configuredBudgets->map(function ($b) use ($startOfMonth, $endOfMonth, $spentByRangeAndCategory) {
+                $rangeKey = ($b->start_date ? $b->start_date->toDateString() : $startOfMonth)
+                    .'|'.($b->end_date ? $b->end_date->toDateString() : $endOfMonth);
+
+                $spent = (float) ($spentByRangeAndCategory[$rangeKey][$b->category_id] ?? 0);
 
                 $amount = (float) $b->amount;
                 $percent = $amount > 0 ? (int) round(($spent / $amount) * 100) : 0;
@@ -177,8 +196,11 @@ class DashboardController extends Controller
         $storedFilesCount = $user->storedFiles()->count();
         $recentStoredFiles = $user->storedFiles()->with('folder')->latest()->take(4)->get();
         $activeDropLinksCount = $user->uploadLinks()
-            ->get()
-            ->filter(fn ($link) => $link->canAcceptUpload())
+            ->where('is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
+            })
+            ->whereColumn('uploaded_files_count', '<', 'max_files')
             ->count();
         $activePublicSharesCount = $user->storedFiles()
             ->where('is_public', true)

@@ -72,6 +72,9 @@ class WhatsAppWebhookController extends Controller
             str_contains($message, 'fonnte.com') ||
             str_contains($message, 'Berhasil Dicatat') ||
             str_contains($message, 'Ringkasan Saldo') ||
+            str_contains($message, 'Rekap Keuangan') ||
+            str_contains($message, 'Panduan Chat SwanFlow') ||
+            str_contains($message, 'Format Tidak Dikenali') ||
             str_contains($message, 'Akses Ditolak')
         )) {
             return response()->json([
@@ -104,8 +107,8 @@ class WhatsAppWebhookController extends Controller
             }
         }
 
-        if (empty($fonnteToken)) {
-            $fonnteToken = User::whereNotNull('fonnte_token')->value('fonnte_token') ?: env('FONNTE_TOKEN');
+        if (empty($fonnteToken) && $user !== null) {
+            $fonnteToken = env('FONNTE_TOKEN');
         }
 
         if (! empty($fonnteToken)) {

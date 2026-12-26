@@ -75,6 +75,14 @@ class Investment extends Model
      */
     public function getTotalDepositedAttribute(): float
     {
+        if ($this->relationLoaded('transactions')) {
+            $topupsCollection = $this->transactions->where('type', 'topup');
+            $hasInitialTx = $topupsCollection->contains('notes', 'Setoran modal awal');
+            $topups = (float) $topupsCollection->sum('amount');
+
+            return $hasInitialTx ? $topups : (float) $this->initial_amount + $topups;
+        }
+
         $hasInitialTx = $this->transactions()
             ->where('type', 'topup')
             ->where('notes', 'Setoran modal awal')
@@ -94,6 +102,10 @@ class Investment extends Model
      */
     public function getTotalWithdrawnAttribute(): float
     {
+        if ($this->relationLoaded('transactions')) {
+            return (float) $this->transactions->where('type', 'withdraw')->sum('amount');
+        }
+
         return (float) $this->transactions()->where('type', 'withdraw')->sum('amount');
     }
 
@@ -102,6 +114,17 @@ class Investment extends Model
      */
     public function getTotalInvestedAttribute(): float
     {
+        if ($this->relationLoaded('transactions')) {
+            $topups = (float) $this->transactions
+                ->where('type', 'topup')
+                ->filter(fn ($tx) => $tx->notes === null || $tx->notes !== 'Setoran modal awal')
+                ->sum('amount');
+
+            $withdraws = (float) $this->transactions->where('type', 'withdraw')->sum('amount');
+
+            return max(0.0, ((float) $this->initial_amount + $topups) - $withdraws);
+        }
+
         // Exclude the initial deposit transaction log ('Setoran modal awal') to prevent double-counting with initial_amount
         $topups = (float) $this->transactions()
             ->where('type', 'topup')

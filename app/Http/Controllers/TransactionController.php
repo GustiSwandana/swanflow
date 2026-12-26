@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Wallet;
+use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -46,13 +47,29 @@ class TransactionController extends Controller
 
         $currentMonth = $request->query('month', now()->format('Y-m'));
         if ($request->filled('month')) {
-            $monthVal = $request->query('month');
-            if (str_contains($monthVal, '-')) {
-                [$y, $m] = explode('-', $monthVal);
-                $query->whereYear('date', $y)->whereMonth('date', $m);
-            } else {
-                $query->whereMonth('date', $monthVal);
+            $monthVal = (string) $request->query('month');
+            if (preg_match('/^\d{4}-\d{2}$/', $monthVal)) {
+                try {
+                    $parsedMonth = Carbon::createFromFormat('Y-m', $monthVal);
+                    $query->whereBetween('date', [
+                        $parsedMonth->copy()->startOfMonth()->toDateString(),
+                        $parsedMonth->copy()->endOfMonth()->toDateString(),
+                    ]);
+                } catch (\Throwable) {
+                    // Ignore malformed month query
+                }
+            } elseif (ctype_digit($monthVal)) {
+                $query->whereMonth('date', (int) $monthVal);
             }
+        }
+
+        if ($request->filled('search')) {
+            $search = trim((string) $request->query('search'));
+            $query->where(function ($q) use ($search) {
+                $q->where('description', 'like', "%{$search}%")
+                    ->orWhereHas('wallet', fn ($w) => $w->where('name', 'like', "%{$search}%"))
+                    ->orWhereHas('category', fn ($c) => $c->where('name', 'like', "%{$search}%"));
+            });
         }
 
         $transactions = $query->latest('date')->latest('id')->paginate(15)->withQueryString();
@@ -70,6 +87,7 @@ class TransactionController extends Controller
             'currentCategoryId' => $request->query('category_id'),
             'currentWalletId' => $request->query('wallet_id'),
             'currentMonth' => $currentMonth,
+            'currentSearch' => $request->query('search', ''),
         ]);
     }
 

@@ -29,11 +29,15 @@ class AuthController extends Controller
 
         // Ensure primary user Gusti Swandana exists in database
         $enrolledUser = User::getPrimaryUser();
-        $hasBiometrics = $enrolledUser->biometricCredentials()->exists();
+        $hasBiometrics = $enrolledUser->biometricCredentials()->whereNotNull('public_key')->exists();
+        $deviceBiometric = FaceIdController::resolveDeviceCredential($request);
+        $isDeviceBiometricBound = $deviceBiometric !== null && $deviceBiometric->hasCryptographicKey();
 
         return view('auth.login', [
             'enrolledUser' => $enrolledUser,
             'hasBiometrics' => $hasBiometrics,
+            'isDeviceBiometricBound' => $isDeviceBiometricBound,
+            'deviceBiometricName' => $deviceBiometric?->device_name,
         ]);
     }
 

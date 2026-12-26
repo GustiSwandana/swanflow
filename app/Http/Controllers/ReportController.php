@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Enums\TransactionType;
-use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,8 +20,16 @@ class ReportController extends Controller
         /** @var User $user */
         $user = $request->user() ?? User::first() ?? User::getPrimaryUser();
 
-        $selectedMonth = $request->query('month', now()->format('Y-m'));
-        [$year, $month] = explode('-', $selectedMonth);
+        $selectedMonth = (string) $request->query('month', now()->format('Y-m'));
+        try {
+            $parsedDate = Carbon::createFromFormat('Y-m', $selectedMonth);
+        } catch (\Throwable) {
+            $selectedMonth = now()->format('Y-m');
+            $parsedDate = now();
+        }
+
+        $startOfMonth = $parsedDate->copy()->startOfMonth()->toDateString();
+        $endOfMonth = $parsedDate->copy()->endOfMonth()->toDateString();
 
         $selectedType = $request->query('type', 'expense');
         if (! in_array($selectedType, ['expense', 'income'])) {
@@ -29,8 +37,7 @@ class ReportController extends Controller
         }
 
         $totals = Transaction::where('user_id', $user->id)
-            ->whereYear('date', $year)
-            ->whereMonth('date', $month)
+            ->whereBetween('date', [$startOfMonth, $endOfMonth])
             ->selectRaw("
                 COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE 0 END), 0) as total_income,
                 COALESCE(SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END), 0) as total_expense
@@ -47,11 +54,10 @@ class ReportController extends Controller
         // Default palette colors (fintech dark theme with emerald, rose, amber, teal, violet, cyan)
         $palette = ['#10b981', '#f43f5e', '#f59e0b', '#06b6d4', '#8b5cf6', '#14b8a6', '#ec4899'];
 
-        // Breakdown by category for selected type
+        // Breakdown by category for selected type using composite index on (user_id, type, date)
         $categoryBreakdown = Transaction::where('transactions.user_id', $user->id)
             ->where('transactions.type', $targetEnum)
-            ->whereYear('transactions.date', $year)
-            ->whereMonth('transactions.date', $month)
+            ->whereBetween('transactions.date', [$startOfMonth, $endOfMonth])
             ->join('categories', 'transactions.category_id', '=', 'categories.id')
             ->select(
                 'categories.id',
@@ -75,8 +81,7 @@ class ReportController extends Controller
         $monthTransactions = Transaction::with(['wallet', 'targetWallet', 'category'])
             ->where('user_id', $user->id)
             ->where('type', $targetEnum)
-            ->whereYear('date', $year)
-            ->whereMonth('date', $month)
+            ->whereBetween('date', [$startOfMonth, $endOfMonth])
             ->latest('date')
             ->latest('id')
             ->take(8)

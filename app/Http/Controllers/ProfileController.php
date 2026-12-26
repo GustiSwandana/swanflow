@@ -23,12 +23,17 @@ class ProfileController extends Controller
         $walletsCount = $user->wallets()->count();
         $transactionsCount = $user->transactions()->count();
         $biometricCredentials = $user->biometricCredentials()->latest()->get();
+        $currentDeviceBiometric = FaceIdController::resolveDeviceCredential($request);
+        if ($currentDeviceBiometric && $currentDeviceBiometric->user_id !== $user->id) {
+            $currentDeviceBiometric = null;
+        }
 
         return view('profile.edit', [
             'user' => $user,
             'walletsCount' => $walletsCount,
             'transactionsCount' => $transactionsCount,
             'biometricCredentials' => $biometricCredentials,
+            'currentDeviceBiometric' => $currentDeviceBiometric,
         ]);
     }
 

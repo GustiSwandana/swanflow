@@ -76,12 +76,47 @@
 
     <!-- Filter & Tools Section -->
     <div class="space-y-3">
+        <!-- Quick Search Bar -->
+        <form method="GET" action="{{ route('transactions.index') }}" class="flex items-center gap-2 w-full">
+            @if(request('type'))<input type="hidden" name="type" value="{{ request('type') }}">@endif
+            @if(request('category_id'))<input type="hidden" name="category_id" value="{{ request('category_id') }}">@endif
+            @if(request('wallet_id'))<input type="hidden" name="wallet_id" value="{{ request('wallet_id') }}">@endif
+            @if(request('month'))<input type="hidden" name="month" value="{{ request('month') }}">@endif
+            <div class="relative flex-1 min-w-0">
+                <label for="transaction-search-input" class="sr-only">Cari transaksi</label>
+                <input id="transaction-search-input"
+                       type="search"
+                       name="search"
+                       value="{{ $currentSearch ?? request('search') }}"
+                       placeholder="Cari catatan, dompet, atau kategori..."
+                       class="w-full min-h-[44px] h-11 pl-9 pr-9 bg-white/90 dark:bg-[#12141D]/90 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl text-xs font-semibold text-slate-800 dark:text-zinc-100 placeholder-slate-400 dark:placeholder-zinc-500 shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-all">
+                <div class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" aria-hidden="true">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 1010.5 18a7.5 7.5 0 006.15-3.35z" />
+                    </svg>
+                </div>
+                @if(request('search'))
+                    <a href="{{ route('transactions.index', array_filter(request()->except('search'))) }}"
+                       aria-label="Hapus pencarian"
+                       class="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 cursor-pointer">
+                        <svg aria-hidden="true" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </a>
+                @endif
+            </div>
+            <button type="submit" class="min-h-[44px] h-11 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
+                Cari
+            </button>
+        </form>
+
         <div class="grid grid-cols-2 gap-2">
             <!-- Month Picker -->
             <form method="GET" action="{{ route('transactions.index') }}" class="flex items-center w-full min-w-0" id="month-form">
                 @if(request('type'))<input type="hidden" name="type" value="{{ request('type') }}">@endif
                 @if(request('category_id'))<input type="hidden" name="category_id" value="{{ request('category_id') }}">@endif
                 @if(request('wallet_id'))<input type="hidden" name="wallet_id" value="{{ request('wallet_id') }}">@endif
+                @if(request('search'))<input type="hidden" name="search" value="{{ request('search') }}">@endif
                 <div class="relative w-full min-w-0">
                     <input type="month" 
                            name="month" 
@@ -100,6 +135,7 @@
                 @if(request('type'))<input type="hidden" name="type" value="{{ request('type') }}">@endif
                 @if(request('category_id'))<input type="hidden" name="category_id" value="{{ request('category_id') }}">@endif
                 @if(request('month'))<input type="hidden" name="month" value="{{ request('month') }}">@endif
+                @if(request('search'))<input type="hidden" name="search" value="{{ request('search') }}">@endif
                 <div class="relative w-full min-w-0">
                     <select name="wallet_id" onchange="this.form.submit()" class="w-full h-11 pl-8 pr-5.5 appearance-none bg-white/90 dark:bg-[#12141D]/90 border border-slate-200/80 dark:border-white/[0.08] rounded-2xl text-[11px] font-bold text-slate-800 dark:text-zinc-100 shadow-xs focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-all cursor-pointer truncate" style="-webkit-appearance: none; appearance: none;">
                         <option value="" class="dark:bg-[#12141D]">Semua Dompet</option>

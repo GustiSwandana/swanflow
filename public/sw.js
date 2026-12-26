@@ -1,5 +1,5 @@
-// SwanFlow PWA Service Worker (v1.0.35 - Exclude Auth, Login, Downloads & Stream Previews)
-const CACHE_NAME = 'swanflow-cache-v35';
+// SwanFlow PWA Service Worker (v1.0.36 - Pure Biometric Auth & API Bypass)
+const CACHE_NAME = 'swanflow-cache-v36';
 const OFFLINE_URL = '/offline.html';
 
 const STATIC_ASSETS = [
@@ -63,6 +63,7 @@ self.addEventListener('fetch', (event) => {
         url.pathname.startsWith('/auth/') ||
         url.pathname.startsWith('/face-id/') ||
         url.pathname.startsWith('/session/') ||
+        url.pathname.startsWith('/api/') ||
         url.pathname.includes('/download') ||
         url.pathname.includes('/preview') ||
         url.pathname.includes('/export') ||
