@@ -7,6 +7,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Wallet;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class WhatsAppTransactionTest extends TestCase
@@ -192,12 +193,15 @@ class WhatsAppTransactionTest extends TestCase
 
     public function test_unregistered_sender_rejection(): void
     {
+        Http::fake();
+
         // Two users in DB so auto-bind doesn't trigger
-        User::factory()->create(['whatsapp_number' => '62811111111']);
+        User::factory()->create(['whatsapp_number' => '62811111111', 'fonnte_token' => 'device-token-123']);
         User::factory()->create(['whatsapp_number' => '62822222222']);
 
         $payload = [
             'sender' => '6289999999999',
+            'device' => '62811111111',
             'message' => 'kopi 20rb',
         ];
 
@@ -209,6 +213,8 @@ class WhatsAppTransactionTest extends TestCase
             ]);
 
         $this->assertStringContainsString('Akses Ditolak', $response->json('reply'));
+        // Never send Fonnte auto-reply messages to unregistered contacts
+        Http::assertNothingSent();
     }
 
     public function test_wallet_to_wallet_transfer_with_admin_fee_and_topup_via_whatsapp(): void

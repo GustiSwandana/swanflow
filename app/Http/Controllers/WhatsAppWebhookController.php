@@ -103,11 +103,11 @@ class WhatsAppWebhookController extends Controller
 
         $result = $this->waService->handleIncoming((string) $sender, $message ? (string) $message : null, $imageUrl ? (string) $imageUrl : null);
 
-        // Dispatched outward reply message via Fonnte API (checks User profile token first, then fallback)
+        // Dispatch outward reply via Fonnte API ONLY for authorized registered users (never auto-reply to strangers)
         $user = $this->waService->findUserBySender((string) $sender);
         $fonnteToken = $user?->fonnte_token;
 
-        if (empty($fonnteToken)) {
+        if ($user !== null && empty($fonnteToken)) {
             $device = $request->input('device') ?? $request->input('username');
             if ($device) {
                 $deviceUser = $this->waService->findUserBySender((string) $device);
@@ -115,11 +115,11 @@ class WhatsAppWebhookController extends Controller
             }
         }
 
-        if (empty($fonnteToken) && $user !== null) {
+        if ($user !== null && empty($fonnteToken)) {
             $fonnteToken = env('FONNTE_TOKEN');
         }
 
-        if (! empty($fonnteToken)) {
+        if ($user !== null && ! empty($fonnteToken)) {
             try {
                 $fonnteRes = Http::timeout(8)->withHeaders([
                     'Authorization' => $fonnteToken,
