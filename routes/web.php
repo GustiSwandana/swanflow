@@ -24,8 +24,10 @@ use App\Http\Controllers\WalletController;
 use App\Http\Controllers\WhatsAppWebhookController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 
 // Public Authentication, PIN & Face ID Login Routes (Rate-Limited to Prevent Brute-Force)
 Route::get('/login', [AuthController::class, 'showLoginForm'])->name('login');
@@ -94,6 +96,68 @@ Route::middleware('maintenance.auth')->group(function () {
         $lastLines = array_slice($lines, -100);
 
         return response(implode('', $lastLines), 200, ['Content-Type' => 'text/plain']);
+    });
+
+    // Safe Google Drive connection & write diagnostic (exposes zero secrets/tokens)
+    Route::get('/swanflow-drive-diagnose', function (Request $request) {
+        $driveController = app(DriveController::class);
+        $tokenFile = storage_path('app/google_drive_token.json');
+        $tokenData = file_exists($tokenFile) ? json_decode((string) @file_get_contents($tokenFile), true) : null;
+        $clientId = (string) config('filesystems.disks.google.clientId');
+        $folderId = (string) config('filesystems.disks.google.folderId');
+
+        Cache::forget('google_drive_quota_info');
+        $quotaError = null;
+        $quota = $driveController->getGoogleDriveQuotaInfo($quotaError);
+
+        $writeOk = false;
+        $writeError = null;
+        $pingFile = 'drive/_swanflow_ping_'.time().'.txt';
+        try {
+            Storage::disk('google')->put($pingFile, 'ok');
+            $writeOk = Storage::disk('google')->exists($pingFile);
+            if ($writeOk) {
+                Storage::disk('google')->delete($pingFile);
+            }
+        } catch (Throwable $e) {
+            $writeError = $e->getMessage();
+        }
+
+        $user = $request->user();
+        $localUnsynced = 0;
+        if ($user) {
+            foreach ($user->storedFiles()->get(['id', 'file_path']) as $file) {
+                if (Storage::disk('local')->exists($file->file_path)) {
+                    $localUnsynced++;
+                }
+            }
+        }
+
+        return response()->json([
+            'client_id_prefix' => $clientId !== '' ? substr($clientId, 0, 18).'...' : null,
+            'has_client_secret' => ! empty(config('filesystems.disks.google.clientSecret')),
+            'token_file_exists' => file_exists($tokenFile),
+            'token_file_has_refresh' => is_array($tokenData) && ! empty($tokenData['refresh_token']),
+            'token_file_has_access' => is_array($tokenData) && ! empty($tokenData['access_token']),
+            'env_refresh_token_present' => ! empty(config('filesystems.disks.google.refreshToken')),
+            'folder' => config('filesystems.disks.google.folder'),
+            'folder_id_set' => $folderId !== '',
+            'is_connected' => $driveController->isGoogleDriveConnected(),
+            'quota' => $quota ? [
+                'ok' => true,
+                'email' => $quota['email'],
+                'limit_gb' => round($quota['limit_bytes'] / (1024 * 1024 * 1024), 2),
+                'usage_mb' => round($quota['usage_bytes'] / (1024 * 1024), 2),
+            ] : [
+                'ok' => false,
+                'error' => $quotaError,
+            ],
+            'write_test' => [
+                'ok' => $writeOk,
+                'error' => $writeError,
+            ],
+            'local_unsynced_files' => $localUnsynced,
+        ]);
     });
 
     // Maintenance endpoint to execute pending migrations on Hostinger

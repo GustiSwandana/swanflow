@@ -50,20 +50,40 @@ class AppServiceProvider extends ServiceProvider
 
             $client = new Client;
 
-            $refreshToken = $config['refreshToken'] ?? null;
-            if (empty($refreshToken)) {
-                $tokenFile = storage_path('app/google_drive_token.json');
-                if (file_exists($tokenFile)) {
-                    $tokenData = json_decode(file_get_contents($tokenFile), true);
-                    $refreshToken = $tokenData['refresh_token'] ?? null;
+            // Prioritize live OAuth token JSON written by /drive/callback over potentially stale .env token
+            $tokenFile = storage_path('app/google_drive_token.json');
+            $tokenData = null;
+            if (file_exists($tokenFile)) {
+                $decoded = json_decode((string) @file_get_contents($tokenFile), true);
+                if (is_array($decoded)) {
+                    $tokenData = $decoded;
                 }
             }
+
+            $refreshToken = ! empty($tokenData['refresh_token'])
+                ? (string) $tokenData['refresh_token']
+                : ($config['refreshToken'] ?? null);
 
             // Always prioritize User OAuth Refresh Token (personal Google Drive account)
             if (! empty($refreshToken)) {
                 $client->setClientId($config['clientId'] ?? '');
                 $client->setClientSecret($config['clientSecret'] ?? '');
-                $client->refreshToken($refreshToken);
+
+                if (is_array($tokenData) && ! empty($tokenData['access_token'])) {
+                    $client->setAccessToken($tokenData);
+                }
+
+                if (empty($client->getAccessToken()) || $client->isAccessTokenExpired()) {
+                    $refreshed = $client->fetchAccessTokenWithRefreshToken($refreshToken);
+                    if (is_array($refreshed) && isset($refreshed['error'])) {
+                        $errDetail = $refreshed['error_description'] ?? $refreshed['error'];
+                        throw new \RuntimeException('Google OAuth token refresh failed: '.$errDetail);
+                    }
+                    if (is_array($refreshed) && ! empty($refreshed['access_token'])) {
+                        $merged = array_merge($tokenData ?? [], $refreshed, ['refresh_token' => $refreshToken]);
+                        @file_put_contents($tokenFile, json_encode($merged, JSON_PRETTY_PRINT));
+                    }
+                }
             } elseif (! empty($config['serviceAccountKey']) && file_exists($config['serviceAccountKey'])) {
                 $client->setAuthConfig($config['serviceAccountKey']);
                 $client->addScope(Drive::DRIVE);

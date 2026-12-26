@@ -324,20 +324,43 @@ class DriveController extends Controller
     }
 
     /**
+     * Read stored Google OAuth token JSON if present.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function readStoredGoogleToken(): ?array
+    {
+        $tokenFile = storage_path('app/google_drive_token.json');
+        if (! file_exists($tokenFile)) {
+            return null;
+        }
+
+        $decoded = json_decode((string) @file_get_contents($tokenFile), true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * Resolve the active Google OAuth refresh token, prioritizing the live token file over .env.
+     */
+    protected function resolveGoogleRefreshToken(): ?string
+    {
+        $tokenData = $this->readStoredGoogleToken();
+        if (! empty($tokenData['refresh_token'])) {
+            return (string) $tokenData['refresh_token'];
+        }
+
+        $envToken = config('filesystems.disks.google.refreshToken');
+
+        return ! empty($envToken) ? (string) $envToken : null;
+    }
+
+    /**
      * Check if Google Drive is configured and authenticated.
      */
     public function isGoogleDriveConnected(): bool
     {
-        $refreshToken = config('filesystems.disks.google.refreshToken');
-        if (empty($refreshToken)) {
-            $tokenFile = storage_path('app/google_drive_token.json');
-            if (file_exists($tokenFile)) {
-                $tokenData = json_decode(@file_get_contents($tokenFile), true);
-                $refreshToken = $tokenData['refresh_token'] ?? null;
-            }
-        }
-
-        if (! empty($refreshToken)) {
+        if (! empty($this->resolveGoogleRefreshToken())) {
             return true;
         }
 
@@ -396,102 +419,157 @@ class DriveController extends Controller
     {
         $clientId = config('filesystems.disks.google.clientId');
         $clientSecret = config('filesystems.disks.google.clientSecret');
-        $refreshToken = config('filesystems.disks.google.refreshToken');
-
-        if (empty($refreshToken)) {
-            $tokenFile = storage_path('app/google_drive_token.json');
-            if (file_exists($tokenFile)) {
-                $tokenData = json_decode(@file_get_contents($tokenFile), true);
-                $refreshToken = $tokenData['refresh_token'] ?? null;
-            }
-        }
+        $tokenData = $this->readStoredGoogleToken();
+        $refreshToken = $this->resolveGoogleRefreshToken();
 
         if (empty($refreshToken) && (empty(config('filesystems.disks.google.serviceAccountKey')) || ! file_exists(config('filesystems.disks.google.serviceAccountKey')))) {
             return null;
         }
 
         $client = new Client;
-        if (! empty(config('filesystems.disks.google.serviceAccountKey')) && file_exists(config('filesystems.disks.google.serviceAccountKey'))) {
+        if (! empty($refreshToken)) {
+            $client->setClientId((string) $clientId);
+            $client->setClientSecret((string) $clientSecret);
+
+            if (is_array($tokenData) && ! empty($tokenData['access_token'])) {
+                $client->setAccessToken($tokenData);
+            }
+
+            if (empty($client->getAccessToken()) || $client->isAccessTokenExpired()) {
+                $refreshed = $client->fetchAccessTokenWithRefreshToken($refreshToken);
+                if (is_array($refreshed) && isset($refreshed['error'])) {
+                    $errDetail = $refreshed['error_description'] ?? $refreshed['error'];
+                    throw new \RuntimeException('Google OAuth token refresh gagal: '.$errDetail);
+                }
+                if (is_array($refreshed) && ! empty($refreshed['access_token'])) {
+                    $merged = array_merge($tokenData ?? [], $refreshed, ['refresh_token' => $refreshToken]);
+                    @file_put_contents(storage_path('app/google_drive_token.json'), json_encode($merged, JSON_PRETTY_PRINT));
+                }
+            }
+        } elseif (! empty(config('filesystems.disks.google.serviceAccountKey')) && file_exists(config('filesystems.disks.google.serviceAccountKey'))) {
             $client->setAuthConfig(config('filesystems.disks.google.serviceAccountKey'));
             $client->addScope(Drive::DRIVE);
-        } else {
-            $client->setClientId($clientId);
-            $client->setClientSecret($clientSecret);
-            if (! empty($refreshToken)) {
-                $client->refreshToken($refreshToken);
-            }
         }
 
         return $client;
     }
 
     /**
-     * Fetch Google Drive real storage quota details.
+     * Fetch Google Drive real storage quota details (never caches null failures).
      */
-    public function getGoogleDriveQuotaInfo(): ?array
+    public function getGoogleDriveQuotaInfo(?string &$lastError = null): ?array
     {
         if (! $this->isGoogleDriveConnected()) {
+            $lastError = 'Token Google Drive belum tersimpan.';
+
             return null;
         }
 
-        return Cache::remember('google_drive_quota_info', 300, function () {
-            try {
-                $client = $this->getGoogleClient();
-                if (! $client) {
-                    return null;
-                }
+        $cached = Cache::get('google_drive_quota_info');
+        if (is_array($cached) && ! empty($cached['connected'])) {
+            return $cached;
+        }
 
-                $service = new Drive($client);
-                $about = $service->about->get(['fields' => 'storageQuota,user']);
-                $storageQuota = $about->getStorageQuota();
-                $gUser = $about->getUser();
-
-                $limitBytes = (int) $storageQuota->getLimit();
-                $usageBytes = (int) $storageQuota->getUsage();
-                $usageInDrive = (int) $storageQuota->getUsageInDrive();
-
-                // If limit is 0 (Google Workspace unlimited / pooled storage), standard default to 5 TB
-                if ($limitBytes <= 0) {
-                    $limitBytes = 5 * 1024 * 1024 * 1024 * 1024; // 5 TB
-                }
-
-                return [
-                    'connected' => true,
-                    'limit_bytes' => $limitBytes,
-                    'usage_bytes' => $usageBytes,
-                    'usage_in_drive_bytes' => $usageInDrive,
-                    'email' => $gUser ? $gUser->getEmailAddress() : null,
-                    'display_name' => $gUser ? $gUser->getDisplayName() : null,
-                ];
-            } catch (\Throwable $e) {
-                Log::warning('Google Drive Quota fetch error: '.$e->getMessage());
+        try {
+            $client = $this->getGoogleClient();
+            if (! $client) {
+                $lastError = 'Konfigurasi Google Drive client belum lengkap.';
 
                 return null;
             }
-        });
+
+            $service = new Drive($client);
+            $about = $service->about->get(['fields' => 'storageQuota,user']);
+            $storageQuota = $about->getStorageQuota();
+            $gUser = $about->getUser();
+
+            $limitBytes = (int) $storageQuota->getLimit();
+            $usageBytes = (int) $storageQuota->getUsage();
+            $usageInDrive = (int) $storageQuota->getUsageInDrive();
+
+            // If limit is 0 (Google Workspace unlimited / pooled storage), standard default to 5 TB
+            if ($limitBytes <= 0) {
+                $limitBytes = 5 * 1024 * 1024 * 1024 * 1024; // 5 TB
+            }
+
+            $info = [
+                'connected' => true,
+                'limit_bytes' => $limitBytes,
+                'usage_bytes' => $usageBytes,
+                'usage_in_drive_bytes' => $usageInDrive,
+                'email' => $gUser ? $gUser->getEmailAddress() : null,
+                'display_name' => $gUser ? $gUser->getDisplayName() : null,
+            ];
+
+            Cache::put('google_drive_quota_info', $info, 300);
+
+            return $info;
+        } catch (\Throwable $e) {
+            $lastError = $e->getMessage();
+            Log::error('Google Drive Quota fetch error: '.$e->getMessage());
+
+            return null;
+        }
     }
 
     /**
-     * Refresh and sync storage quota directly from Google Drive API.
+     * Refresh and sync storage quota directly from Google Drive API,
+     * and push any pending local files to Google Drive.
      */
     public function syncGoogleQuota(Request $request): RedirectResponse
     {
         Cache::forget('google_drive_quota_info');
-        $quota = $this->getGoogleDriveQuotaInfo();
+        $lastError = null;
+        $quota = $this->getGoogleDriveQuotaInfo($lastError);
 
         if ($quota && $quota['limit_bytes'] > 0) {
             $limitGb = round($quota['limit_bytes'] / (1024 * 1024 * 1024));
             $user = $request->user();
             $user->update(['storage_quota_mb' => (int) round($quota['limit_bytes'] / (1024 * 1024))]);
 
-            return back()->with('success', "Kapasitas SwanDrive berhasil disinkronkan dengan Google Drive ({$limitGb} GB)!");
+            // Push up to 10 pending local files to Google Drive during sync
+            $syncedFiles = 0;
+            $syncErrors = 0;
+            $localFiles = $user->storedFiles()->latest()->get();
+            foreach ($localFiles as $storedFile) {
+                if ($syncedFiles >= 10) {
+                    break;
+                }
+                if (! Storage::disk('local')->exists($storedFile->file_path)) {
+                    continue;
+                }
+                try {
+                    $localPath = Storage::disk('local')->path($storedFile->file_path);
+                    if (file_exists($localPath)) {
+                        $stream = fopen($localPath, 'r');
+                        Storage::disk('google')->put($storedFile->file_path, $stream);
+                        if (is_resource($stream)) {
+                            fclose($stream);
+                        }
+                        if (Storage::disk('google')->exists($storedFile->file_path)) {
+                            Storage::disk('local')->delete($storedFile->file_path);
+                            $syncedFiles++;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    $syncErrors++;
+                    Log::error("syncGoogleQuota failed pushing file #{$storedFile->id} to Google Drive: ".$e->getMessage());
+                }
+            }
+
+            $extra = $syncedFiles > 0 ? " ({$syncedFiles} berkas lokal berhasil disinkronkan ke Google Drive)" : '';
+            if ($syncErrors > 0) {
+                return back()->with('error', "Kuota Google Drive tersinkron ({$limitGb} GB), tetapi {$syncErrors} berkas gagal diunggah ke Google Drive. Periksa log server.");
+            }
+
+            return back()->with('success', "Kapasitas SwanDrive berhasil disinkronkan dengan Google Drive ({$limitGb} GB){$extra}!");
         }
 
         if (! $this->isGoogleDriveConnected()) {
             return back()->with('error', 'Google Drive belum terhubung. Silakan sambungkan Google Drive terlebih dahulu.');
         }
 
-        return back()->with('success', 'Sinkronisasi kapasitas berhasil diperbarui.');
+        return back()->with('error', 'Gagal menyinkronkan Google Drive: '.($lastError ?: 'Koneksi API Google Drive ditolak. Silakan hubungkan ulang Google Drive.'));
     }
 
     /**
@@ -610,7 +688,7 @@ class DriveController extends Controller
                         }
                     }
                 } catch (\Throwable $e) {
-                    Log::warning("DriveController::store cloud sync to [{$disk}] failed: ".$e->getMessage().'. Kept on local disk.');
+                    Log::error("DriveController::store cloud sync to [{$disk}] failed: ".$e->getMessage().'. Kept on local disk.');
                 }
             }
 
@@ -1352,37 +1430,9 @@ class DriveController extends Controller
             'notes' => $request->input('notes'),
         ]);
 
-        $responseData = [
-            'status' => 'completed',
-            'progress' => 100,
-            'message' => 'Berkas berhasil disimpan ke SwanDrive!',
-            'file' => [
-                'id' => $storedFile->id,
-                'title' => $storedFile->title,
-                'size_formatted' => $storedFile->formatted_size,
-            ],
-        ];
-
-        // If running under LiteSpeed or FastCGI, respond immediately to the client in milliseconds!
-        $canFinishEarly = false;
-        if (function_exists('litespeed_finish_request')) {
-            response()->json($responseData)->send();
-            while (ob_get_level() > 0) {
-                ob_end_flush();
-            }
-            flush();
-            litespeed_finish_request();
-            $canFinishEarly = true;
-        } elseif (function_exists('fastcgi_finish_request')) {
-            response()->json($responseData)->send();
-            while (ob_get_level() > 0) {
-                ob_end_flush();
-            }
-            flush();
-            fastcgi_finish_request();
-            $canFinishEarly = true;
-        }
-
+        // Sync directly to Google Drive BEFORE returning response so LiteSpeed never aborts cloud transfer
+        $cloudSynced = false;
+        $cloudSyncError = null;
         if ($disk !== 'local') {
             try {
                 $fileStream = fopen($finalFullPath, 'r');
@@ -1392,17 +1442,32 @@ class DriveController extends Controller
                 }
                 if (Storage::disk($disk)->exists($finalRelativePath)) {
                     Storage::disk('local')->delete($finalRelativePath);
+                    $cloudSynced = true;
                 }
             } catch (\Throwable $e) {
-                Log::warning("uploadChunk transfer to [{$disk}] failed: ".$e->getMessage().'. Kept file on local disk.');
+                $cloudSyncError = $e->getMessage();
+                Log::error("uploadChunk transfer to [{$disk}] failed: ".$e->getMessage().'. Kept file on local disk.');
             }
         }
 
-        if ($canFinishEarly) {
-            exit;
-        }
+        $message = $disk === 'local'
+            ? 'Berkas berhasil disimpan ke SwanDrive!'
+            : ($cloudSynced
+                ? 'Berkas berhasil diunggah & disinkronkan ke Google Drive!'
+                : 'Berkas tersimpan di server, namun sinkronisasi Google Drive gagal: '.Str::limit((string) $cloudSyncError, 120));
 
-        return response()->json($responseData);
+        return response()->json([
+            'status' => 'completed',
+            'progress' => 100,
+            'cloud_synced' => $cloudSynced,
+            'cloud_error' => $cloudSyncError,
+            'message' => $message,
+            'file' => [
+                'id' => $storedFile->id,
+                'title' => $storedFile->title,
+                'size_formatted' => $storedFile->formatted_size,
+            ],
+        ]);
     }
 
     /**
