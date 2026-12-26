@@ -33,22 +33,26 @@ class WhatsAppTransactionService
     }
 
     /**
-     * Locate the registered User for the given sender phone number.
+     * Locate the registered User for the given sender phone number (strictly 1 exclusive number per account).
      */
     public function findUserBySender(string $sender): ?User
     {
         $norm = self::normalizePhoneNumber($sender);
+        if ($norm === '') {
+            return null;
+        }
 
         $users = User::whereNotNull('whatsapp_number')->get();
         foreach ($users as $user) {
-            $numbers = preg_split('/[\s,;]+/', (string) $user->whatsapp_number);
-            foreach ($numbers as $num) {
-                if (empty($num)) {
-                    continue;
-                }
-                if (self::normalizePhoneNumber($num) === $norm) {
-                    return $user;
-                }
+            $raw = trim((string) $user->whatsapp_number);
+            if ($raw === '') {
+                continue;
+            }
+
+            // Strictly use only the single primary/exclusive number (ignore any legacy extra comma entries)
+            $firstSegment = preg_split('/[\s,;]+/', $raw)[0] ?? '';
+            if ($firstSegment !== '' && self::normalizePhoneNumber($firstSegment) === $norm) {
+                return $user;
             }
         }
 

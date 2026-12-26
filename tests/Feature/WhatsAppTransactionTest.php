@@ -209,12 +209,40 @@ class WhatsAppTransactionTest extends TestCase
 
         $response->assertStatus(200)
             ->assertJson([
-                'status' => 'failed',
-            ]);
+                'status' => 'ignored',
+            ])
+            ->assertJsonMissingPath('reply');
 
-        $this->assertStringContainsString('Akses Ditolak', $response->json('reply'));
+        $this->assertEquals(0, Transaction::count());
         // Never send Fonnte auto-reply messages to unregistered contacts
         Http::assertNothingSent();
+    }
+
+    public function test_exclusive_single_number_ignores_secondary_comma_numbers(): void
+    {
+        Http::fake();
+
+        $user = User::factory()->create([
+            'whatsapp_number' => '62811111111, 62822222222',
+            'fonnte_token' => 'device-token-123',
+        ]);
+
+        // Secondary number is ignored; only the first exclusive number is allowed
+        $resSecondary = $this->postJson('/api/webhook/whatsapp', [
+            'sender' => '62822222222',
+            'message' => 'kopi 20rb',
+        ]);
+        $resSecondary->assertOk()->assertJson(['status' => 'ignored'])->assertJsonMissingPath('reply');
+        $this->assertEquals(0, Transaction::count());
+        Http::assertNothingSent();
+
+        // Profile update rejects entering more than 1 WhatsApp number
+        $profileRes = $this->actingAs($user)->put(route('profile.update'), [
+            'name' => $user->name,
+            'email' => $user->email,
+            'whatsapp_number' => '08111111111, 08222222222',
+        ]);
+        $profileRes->assertSessionHasErrors('whatsapp_number');
     }
 
     public function test_wallet_to_wallet_transfer_with_admin_fee_and_topup_via_whatsapp(): void

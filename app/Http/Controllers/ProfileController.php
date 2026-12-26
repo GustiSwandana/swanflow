@@ -58,14 +58,19 @@ class ProfileController extends Controller
         ]);
 
         if (! empty($validated['whatsapp_number'])) {
-            $numbers = preg_split('/[\s,;]+/', (string) $validated['whatsapp_number']);
-            $normalized = [];
-            foreach ($numbers as $num) {
-                if (! empty($num)) {
-                    $normalized[] = WhatsAppTransactionService::normalizePhoneNumber($num);
-                }
+            $numbers = array_values(array_filter(
+                preg_split('/[\s,;]+/', trim((string) $validated['whatsapp_number'])) ?: []
+            ));
+
+            if (count($numbers) > 1) {
+                return back()
+                    ->withErrors(['whatsapp_number' => 'Hanya 1 nomor WhatsApp eksklusif yang diizinkan untuk mengakses bot.'])
+                    ->withInput();
             }
-            $validated['whatsapp_number'] = implode(', ', array_unique($normalized));
+
+            $validated['whatsapp_number'] = isset($numbers[0])
+                ? WhatsAppTransactionService::normalizePhoneNumber($numbers[0])
+                : null;
         }
 
         $user->update($validated);
