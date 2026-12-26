@@ -86,7 +86,7 @@
                     @else
                     <form action="{{ route('drive.sync-google-quota') }}" method="POST" class="inline">
                         @csrf
-                        <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-200 text-[10px] font-black border border-emerald-400/40 active:scale-95 transition-all cursor-pointer shadow-xs" title="Sinkronkan kapasitas dengan Google Drive">
+                        <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 text-[10px] font-black border border-emerald-400/40 active:scale-95 transition-all cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300" title="Sinkronkan berkas dan kuota dengan Google Drive">
                             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                             <span>Google {{ $formattedQuotaSize }}</span>
                             <svg class="w-2.5 h-2.5 ml-0.5 opacity-80" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
@@ -105,7 +105,7 @@
             <!-- Row 2: Numbers & Percentage Badge -->
             <div class="flex items-baseline justify-between gap-2 min-w-0">
                 <div class="flex items-baseline gap-1.5 min-w-0 truncate">
-                    <span class="text-2xl sm:text-3xl font-black text-white tracking-tight truncate tabular-nums">{{ $formattedTotalSize }}</span>
+                    <span class="text-2xl sm:text-3xl font-black text-white tracking-tight truncate tabular-nums">{{ $formattedUsedSize }}</span>
                     <span class="text-xs font-bold text-teal-200/80 dark:text-zinc-400 shrink-0 tabular-nums">/ {{ $formattedQuotaSize }}</span>
                 </div>
                 <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -122,9 +122,9 @@
                     <div class="h-full rounded-full transition-all duration-500 {{ $storagePercent >= 90 ? 'bg-gradient-to-r from-rose-500 to-amber-500' : ($storagePercent >= 75 ? 'bg-gradient-to-r from-amber-400 to-yellow-400' : 'bg-gradient-to-r from-teal-400 via-emerald-400 to-teal-300') }}"
                          style="width: {{ max(3, $storagePercent) }}%"></div>
                 </div>
-                <div class="flex items-center justify-between text-[10px] text-teal-200/80 dark:text-zinc-400 mt-1 font-semibold tabular-nums">
-                    <span>{{ $totalBytes >= $quotaBytes ? 'Kapasitas Penuh' : 'Tersisa ' . $formattedRemainingSize }}</span>
-                    <span>Batas: {{ $formattedQuotaSize }}</span>
+                <div class="flex items-center justify-between text-[10px] text-teal-200/80 dark:text-zinc-400 mt-1 font-semibold tabular-nums gap-2">
+                    <span class="truncate">{{ $usedDisplayBytes >= $quotaBytes ? 'Kapasitas Penuh' : 'Tersisa ' . $formattedRemainingSize }}</span>
+                    <span class="shrink-0">{{ $isGoogleConnected ? 'SwanDrive: ' . $formattedTotalSize : 'Batas: ' . $formattedQuotaSize }}</span>
                 </div>
             </div>
         </div>
@@ -166,23 +166,32 @@
     </div>
     @else
     <!-- Google Drive Connected Badge -->
-    <div class="flex items-center justify-between px-4 py-2.5 rounded-[20px] bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-500/25 shadow-xs text-xs">
-        <div class="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold">
-            <span class="relative flex h-2.5 w-2.5">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-3 rounded-[20px] bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-500/25 shadow-xs text-xs">
+        <div class="flex items-start sm:items-center gap-2.5 min-w-0">
+            <span class="relative flex h-2.5 w-2.5 mt-1 sm:mt-0 shrink-0">
                 <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                 <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
             </span>
-            <span>Google Drive Terhubung (Kapasitas: {{ $formattedQuotaSize }})</span>
+            <div class="min-w-0">
+                <p class="font-bold text-emerald-800 dark:text-emerald-300 truncate">
+                    Google Drive Aktif{{ $googleEmail ? ' (' . $googleEmail . ')' : '' }}
+                </p>
+                <p class="text-[11px] text-slate-600 dark:text-slate-400 font-medium mt-0.5">
+                    Berkas disimpan langsung ke Google Drive, tidak memakai ruang server Hostinger.
+                </p>
+            </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 shrink-0">
             <form action="{{ route('drive.sync-google-quota') }}" method="POST" class="inline">
                 @csrf
-                <button type="submit" class="text-[11px] font-extrabold text-teal-600 hover:text-teal-700 dark:text-teal-400 dark:hover:text-teal-300 cursor-pointer" title="Perbarui kapasitas sesuai kuota Google Drive">
-                    Sinkronkan Kuota
+                <button type="submit" class="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-extrabold active:scale-95 transition-all cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500" title="Sinkronkan daftar berkas, kuota Google Drive, dan bersihkan sisa server">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2.5">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"/>
+                    </svg>
+                    <span>Sinkronkan Drive</span>
                 </button>
             </form>
-            <span class="text-slate-300 dark:text-slate-600">|</span>
-            <a href="{{ route('drive.connect') }}" class="text-[11px] font-bold text-slate-500 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-300 underline" title="Hubungkan ulang akun jika perlu">
+            <a href="{{ route('drive.connect') }}" class="min-h-[36px] inline-flex items-center px-2.5 py-1.5 rounded-xl text-[11px] font-bold text-slate-600 hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-300 hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" title="Hubungkan ulang akun Google Drive">
                 Hubungkan Ulang
             </a>
         </div>
@@ -2440,9 +2449,10 @@
         const folderId = document.getElementById('upload-target-folder')?.value || '';
         const customTitle = document.getElementById('file-title')?.value || '';
         const notes = document.getElementById('file-notes')?.value || '';
-        const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+        let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
             || document.querySelector('input[name="_token"]')?.value
             || '{{ csrf_token() }}';
+        const isGoogleCloudActive = @json($isGoogleConnected);
 
         btnSubmit.disabled = true;
         btnSubmit.classList.add('opacity-80', 'cursor-not-allowed');
@@ -2502,12 +2512,19 @@
                 }
                 if (notes) chunkFormData.append('notes', notes);
 
-                // Retry logic: try up to 3 times per chunk for network resilience
+                // Retry logic: try up to 3 times per chunk for transient network resilience
                 let attempt = 0;
                 let chunkSuccess = false;
                 let lastError = null;
+                let shouldRetry = true;
 
-                while (attempt < 3 && !chunkSuccess && !isUploadCancelled) {
+                if (chunkIndex + 1 === totalChunks && statusText) {
+                    statusText.innerText = isGoogleCloudActive
+                        ? `Mengunggah ${item.name} langsung ke Google Drive...`
+                        : `Menyimpan ${item.name}...`;
+                }
+
+                while (attempt < 3 && !chunkSuccess && !isUploadCancelled && shouldRetry) {
                     attempt++;
                     try {
                         currentUploadAbortController = new AbortController();
@@ -2550,13 +2567,16 @@
                                 const k = Object.keys(result.errors)[0];
                                 errorMsg = result.errors[k][0];
                             }
+                            if (response.status >= 400 && response.status < 500 && response.status !== 419) {
+                                shouldRetry = false;
+                            }
                             throw new Error(errorMsg || `Gagal mengunggah potongan berkas (${response.status})`);
                         }
 
                         chunkSuccess = true;
                     } catch (err) {
                         lastError = err;
-                        if (isUploadCancelled) break;
+                        if (isUploadCancelled || !shouldRetry) break;
                         if (attempt < 3) {
                             if (statusText) {
                                 statusText.innerText = `Koneksi tersendat, mencoba ulang potongan ${chunkIndex + 1}/${totalChunks}... (${attempt}/3)`;

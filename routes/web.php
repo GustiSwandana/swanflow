@@ -22,6 +22,7 @@ use App\Http\Controllers\TodoController;
 use App\Http\Controllers\TransactionController;
 use App\Http\Controllers\WalletController;
 use App\Http\Controllers\WhatsAppWebhookController;
+use App\Services\GoogleDriveStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
@@ -100,15 +101,15 @@ Route::middleware('maintenance.auth')->group(function () {
 
     // Safe Google Drive connection & write diagnostic (exposes zero secrets/tokens)
     Route::get('/swanflow-drive-diagnose', function (Request $request) {
-        $driveController = app(DriveController::class);
+        $driveStorage = app(GoogleDriveStorageService::class);
         $tokenFile = storage_path('app/google_drive_token.json');
         $tokenData = file_exists($tokenFile) ? json_decode((string) @file_get_contents($tokenFile), true) : null;
         $clientId = (string) config('filesystems.disks.google.clientId');
         $folderId = (string) config('filesystems.disks.google.folderId');
 
-        Cache::forget('google_drive_quota_info');
+        Cache::forget(GoogleDriveStorageService::QUOTA_CACHE_KEY);
         $quotaError = null;
-        $quota = $driveController->getGoogleDriveQuotaInfo($quotaError);
+        $quota = $driveStorage->getQuotaInfo($quotaError);
 
         $writeOk = false;
         $writeError = null;
@@ -125,13 +126,18 @@ Route::middleware('maintenance.auth')->group(function () {
 
         $user = $request->user();
         $localUnsynced = 0;
+        $dbFilesCount = 0;
         if ($user) {
-            foreach ($user->storedFiles()->get(['id', 'file_path']) as $file) {
+            $dbFiles = $user->storedFiles()->get(['id', 'file_path']);
+            $dbFilesCount = $dbFiles->count();
+            foreach ($dbFiles as $file) {
                 if (Storage::disk('local')->exists($file->file_path)) {
                     $localUnsynced++;
                 }
             }
         }
+
+        $localAudit = $driveStorage->auditLocalDriveStorage($user?->id);
 
         return response()->json([
             'client_id_prefix' => $clientId !== '' ? substr($clientId, 0, 18).'...' : null,
@@ -142,11 +148,13 @@ Route::middleware('maintenance.auth')->group(function () {
             'env_refresh_token_present' => ! empty(config('filesystems.disks.google.refreshToken')),
             'folder' => config('filesystems.disks.google.folder'),
             'folder_id_set' => $folderId !== '',
-            'is_connected' => $driveController->isGoogleDriveConnected(),
+            'is_connected' => $driveStorage->isConnected(),
+            'active_target_disk' => $driveStorage->resolveTargetDisk(),
             'quota' => $quota ? [
                 'ok' => true,
                 'email' => $quota['email'],
                 'limit_gb' => round($quota['limit_bytes'] / (1024 * 1024 * 1024), 2),
+                'usage_gb' => round($quota['usage_bytes'] / (1024 * 1024 * 1024), 2),
                 'usage_mb' => round($quota['usage_bytes'] / (1024 * 1024), 2),
             ] : [
                 'ok' => false,
@@ -156,7 +164,9 @@ Route::middleware('maintenance.auth')->group(function () {
                 'ok' => $writeOk,
                 'error' => $writeError,
             ],
+            'db_files_count' => $dbFilesCount,
             'local_unsynced_files' => $localUnsynced,
+            'hostinger_local_storage' => $localAudit,
         ]);
     });
 

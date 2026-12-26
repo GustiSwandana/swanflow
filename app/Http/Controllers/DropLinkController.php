@@ -4,17 +4,19 @@ namespace App\Http\Controllers;
 
 use App\Models\StoredFile;
 use App\Models\UploadLink;
+use App\Services\GoogleDriveStorageService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class DropLinkController extends Controller
 {
+    public function __construct(private GoogleDriveStorageService $driveStorage) {}
+
     /**
      * Store a new file drop upload link.
      */
@@ -168,7 +170,10 @@ class DropLinkController extends Controller
             ? trim($request->input('uploader_notes'))
             : "Diterima melalui tautan: {$link->title}";
 
+        $disk = $this->driveStorage->resolveTargetDisk();
         $storedCount = 0;
+        $failedFiles = [];
+
         foreach ($uploadedFiles as $uploadedFile) {
             if (! $uploadedFile) {
                 continue;
@@ -177,17 +182,29 @@ class DropLinkController extends Controller
             $originalName = $uploadedFile->getClientOriginalName();
             $extension = $uploadedFile->getClientOriginalExtension() ?: pathinfo($originalName, PATHINFO_EXTENSION);
             $mimeType = $uploadedFile->getClientMimeType();
-            $sizeBytes = $uploadedFile->getSize();
+            $sizeBytes = (int) $uploadedFile->getSize();
             $category = StoredFile::detectCategory($extension, $mimeType);
+            $path = $this->driveStorage->buildFilePath($link->user_id, $originalName);
 
-            $hasGoogle = ! empty(config('filesystems.disks.google.refreshToken')) || file_exists(storage_path('app/google_drive_token.json'));
-            $disk = $hasGoogle ? 'google' : config('filesystems.default', 'local');
-            if ($disk === 'google' && ! $hasGoogle) {
-                $disk = 'local';
+            try {
+                // Stream directly from PHP temporary upload to target disk (zero Hostinger storage when Google Drive is active)
+                $this->driveStorage->storeFromPath($uploadedFile->getRealPath(), $path, $disk);
+            } catch (\Throwable $e) {
+                Log::error("DropLink upload to [{$disk}] failed for {$originalName}: ".$e->getMessage());
+                $failedFiles[] = $originalName;
+
+                continue;
             }
 
-            // Always store to local disk first so file is immediately safe
-            $path = $uploadedFile->store('drive/'.$link->user_id, 'local');
+            $thumbnailPath = null;
+            if ($category === 'image') {
+                try {
+                    $thumbnailPath = $this->driveStorage->generateWebpThumbnail($uploadedFile->getRealPath(), $link->user_id, $disk);
+                } catch (\Throwable $e) {
+                    Log::warning('Thumbnail generation error in DropLinkController::upload: '.$e->getMessage());
+                }
+            }
+
             $title = pathinfo($originalName, PATHINFO_FILENAME);
 
             $link->user->storedFiles()->create([
@@ -196,6 +213,7 @@ class DropLinkController extends Controller
                 'title' => $title,
                 'original_name' => $originalName,
                 'file_path' => $path,
+                'thumbnail_path' => $thumbnailPath,
                 'mime_type' => $mimeType,
                 'extension' => strtolower($extension),
                 'size_bytes' => $sizeBytes,
@@ -207,28 +225,16 @@ class DropLinkController extends Controller
                 'uploader_name' => $uploaderName,
             ]);
 
-            if ($disk !== 'local') {
-                try {
-                    $localPath = Storage::disk('local')->path($path);
-                    if (file_exists($localPath)) {
-                        $stream = fopen($localPath, 'r');
-                        Storage::disk($disk)->put($path, $stream);
-                        if (is_resource($stream)) {
-                            fclose($stream);
-                        }
-                        if (Storage::disk($disk)->exists($path)) {
-                            Storage::disk('local')->delete($path);
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning("DropLink upload to [{$disk}] failed: ".$e->getMessage().'. Storing locally.');
-                }
-            }
-
             $storedCount++;
         }
 
-        $link->increment('uploaded_files_count', $storedCount);
+        if ($storedCount > 0) {
+            $link->increment('uploaded_files_count', $storedCount);
+        }
+
+        if ($storedCount === 0 && ! empty($failedFiles)) {
+            return back()->withErrors(['file' => 'Gagal mengunggah berkas ke Google Drive. Silakan coba kembali sebentar lagi.']);
+        }
 
         $msg = $storedCount === 1
             ? "1 berkas berhasil terkirim ke folder \"{$folder->name}\" di SwanDrive!"
@@ -265,11 +271,10 @@ class DropLinkController extends Controller
         $fileUuid = $request->input('file_uuid');
         $originalName = $request->input('file_name');
 
-        $tempDir = 'temp_chunks/drop_'.$link->id.'/'.$fileUuid;
+        $stagingDir = $this->driveStorage->getChunkStagingDirectory('drop_'.$link->id, $fileUuid);
         $chunkFile = $request->file('chunk');
         $chunkFileName = "chunk_{$chunkIndex}.part";
-
-        Storage::disk('local')->putFileAs($tempDir, $chunkFile, $chunkFileName);
+        $chunkFile->move($stagingDir, $chunkFileName);
 
         if ($chunkIndex + 1 < $totalChunks) {
             return response()->json([
@@ -284,138 +289,117 @@ class DropLinkController extends Controller
         @ini_set('memory_limit', '512M');
         ignore_user_abort(true);
 
-        $extension = pathinfo($originalName, PATHINFO_EXTENSION);
-        $safeExtension = $extension ? strtolower($extension) : 'bin';
-        $finalFilename = Str::uuid().'.'.$safeExtension;
-        $finalRelativePath = 'drive/'.$link->user_id.'/'.$finalFilename;
-        $finalFullPath = Storage::disk('local')->path($finalRelativePath);
+        $assembledPath = $stagingDir.DIRECTORY_SEPARATOR.'assembled.tmp';
 
-        $destDir = dirname($finalFullPath);
-        if (! is_dir($destDir)) {
-            mkdir($destDir, 0755, true);
-        }
-
-        $outHandle = fopen($finalFullPath, 'wb');
-        if (! $outHandle) {
-            return response()->json(['error' => 'Gagal membuat berkas final.'], 500);
-        }
-
-        for ($i = 0; $i < $totalChunks; $i++) {
-            $partPath = Storage::disk('local')->path("{$tempDir}/chunk_{$i}.part");
-            if (! file_exists($partPath)) {
-                fclose($outHandle);
-                @unlink($finalFullPath);
-
-                return response()->json(['error' => "Potongan berkas ke-{$i} hilang."], 400);
+        try {
+            $outHandle = fopen($assembledPath, 'wb');
+            if (! $outHandle) {
+                return response()->json(['error' => 'Gagal menyiapkan berkas sementara.'], 500);
             }
 
-            $inHandle = fopen($partPath, 'rb');
-            if ($inHandle) {
-                while (! feof($inHandle)) {
-                    $buffer = fread($inHandle, 1048576);
-                    fwrite($outHandle, $buffer);
+            try {
+                for ($i = 0; $i < $totalChunks; $i++) {
+                    $partPath = $stagingDir.DIRECTORY_SEPARATOR."chunk_{$i}.part";
+                    if (! file_exists($partPath)) {
+                        return response()->json(['error' => "Potongan berkas ke-{$i} hilang."], 400);
+                    }
+
+                    $inHandle = fopen($partPath, 'rb');
+                    if ($inHandle) {
+                        try {
+                            while (! feof($inHandle)) {
+                                $buffer = fread($inHandle, 1048576);
+                                if ($buffer !== false && $buffer !== '') {
+                                    fwrite($outHandle, $buffer);
+                                }
+                            }
+                        } finally {
+                            fclose($inHandle);
+                        }
+                    }
+                    @unlink($partPath);
                 }
-                fclose($inHandle);
+            } finally {
+                fclose($outHandle);
             }
+
+            $sizeBytes = (int) filesize($assembledPath);
+            if ($sizeBytes > $maxBytes) {
+                return response()->json(['error' => "Ukuran berkas ({$originalName}) melebihi batas maksimal {$link->max_file_size_mb} MB."], 422);
+            }
+
+            $extension = pathinfo($originalName, PATHINFO_EXTENSION);
+            $safeExtension = $extension ? strtolower($extension) : 'bin';
+            $mimeType = @mime_content_type($assembledPath) ?: 'application/octet-stream';
+            $category = StoredFile::detectCategory($safeExtension, $mimeType);
+
+            $folder = $link->getOrCreateFolder();
+            $disk = $this->driveStorage->resolveTargetDisk();
+            $finalRelativePath = $this->driveStorage->buildFilePath($link->user_id, $originalName);
+
+            // Upload synchronously to Google Drive BEFORE returning response (zero Hostinger storage)
+            try {
+                $this->driveStorage->storeFromPath($assembledPath, $finalRelativePath, $disk);
+            } catch (\Throwable $e) {
+                Log::error("DropLink uploadChunk to [{$disk}] failed: ".$e->getMessage());
+
+                return response()->json([
+                    'error' => 'Gagal mengunggah berkas ke Google Drive: '.Str::limit($e->getMessage(), 180),
+                ], 502);
+            }
+
+            $thumbnailPath = null;
+            if ($category === 'image') {
+                try {
+                    $thumbnailPath = $this->driveStorage->generateWebpThumbnail($assembledPath, $link->user_id, $disk);
+                } catch (\Throwable $e) {
+                    Log::warning('Thumbnail generation error in DropLinkController::uploadChunk: '.$e->getMessage());
+                }
+            }
+
+            $uploaderName = $request->filled('uploader_name')
+                ? trim($request->input('uploader_name'))
+                : 'Pihak Luar (Drop Link)';
+
+            $notes = $request->filled('uploader_notes')
+                ? trim($request->input('uploader_notes'))
+                : "Diterima melalui tautan: {$link->title}";
+
+            $storedFile = $link->user->storedFiles()->create([
+                'folder_id' => $folder->id,
+                'upload_link_id' => $link->id,
+                'title' => pathinfo($originalName, PATHINFO_FILENAME),
+                'original_name' => $originalName,
+                'file_path' => $finalRelativePath,
+                'thumbnail_path' => $thumbnailPath,
+                'mime_type' => $mimeType,
+                'extension' => $safeExtension,
+                'size_bytes' => $sizeBytes,
+                'category' => $category,
+                'share_token' => Str::random(40),
+                'is_public' => false,
+                'download_count' => 0,
+                'notes' => $notes,
+                'uploader_name' => $uploaderName,
+            ]);
+
+            $link->increment('uploaded_files_count', 1);
+        } finally {
+            $this->driveStorage->removeDirectoryRecursively($stagingDir);
         }
-        fclose($outHandle);
 
-        Storage::disk('local')->deleteDirectory($tempDir);
+        $this->driveStorage->pruneStaleChunkDirectories(7200);
 
-        $sizeBytes = filesize($finalFullPath);
-        if ($sizeBytes > $maxBytes) {
-            @unlink($finalFullPath);
-
-            return response()->json(['error' => "Ukuran berkas ({$originalName}) melebihi batas maksimal {$link->max_file_size_mb} MB."], 422);
-        }
-
-        $mimeType = mime_content_type($finalFullPath) ?: 'application/octet-stream';
-        $category = StoredFile::detectCategory($safeExtension, $mimeType);
-
-        $folder = $link->getOrCreateFolder();
-
-        $hasGoogle = ! empty(config('filesystems.disks.google.refreshToken')) || file_exists(storage_path('app/google_drive_token.json'));
-        $disk = $hasGoogle ? 'google' : config('filesystems.default', 'local');
-        if ($disk === 'google' && ! $hasGoogle) {
-            $disk = 'local';
-        }
-
-        $uploaderName = $request->filled('uploader_name')
-            ? trim($request->input('uploader_name'))
-            : 'Pihak Luar (Drop Link)';
-
-        $notes = $request->filled('uploader_notes')
-            ? trim($request->input('uploader_notes'))
-            : "Diterima melalui tautan: {$link->title}";
-
-        // Create DB record immediately so file is safely recorded
-        $storedFile = $link->user->storedFiles()->create([
-            'folder_id' => $folder->id,
-            'upload_link_id' => $link->id,
-            'title' => pathinfo($originalName, PATHINFO_FILENAME),
-            'original_name' => $originalName,
-            'file_path' => $finalRelativePath,
-            'mime_type' => $mimeType,
-            'extension' => $safeExtension,
-            'size_bytes' => $sizeBytes,
-            'category' => $category,
-            'share_token' => Str::random(40),
-            'is_public' => false,
-            'download_count' => 0,
-            'notes' => $notes,
-            'uploader_name' => $uploaderName,
-        ]);
-
-        $link->increment('uploaded_files_count', 1);
-
-        $responseData = [
+        return response()->json([
             'status' => 'completed',
             'progress' => 100,
-            'message' => 'Berkas berhasil dikirim!',
+            'storage' => $disk,
+            'cloud_synced' => $disk === 'google',
+            'message' => $disk === 'google' ? 'Berkas berhasil dikirim langsung ke Google Drive!' : 'Berkas berhasil dikirim!',
             'file' => [
                 'id' => $storedFile->id,
                 'title' => $storedFile->title,
             ],
-        ];
-
-        $canFinishEarly = false;
-        if (function_exists('litespeed_finish_request')) {
-            response()->json($responseData)->send();
-            while (ob_get_level() > 0) {
-                ob_end_flush();
-            }
-            flush();
-            litespeed_finish_request();
-            $canFinishEarly = true;
-        } elseif (function_exists('fastcgi_finish_request')) {
-            response()->json($responseData)->send();
-            while (ob_get_level() > 0) {
-                ob_end_flush();
-            }
-            flush();
-            fastcgi_finish_request();
-            $canFinishEarly = true;
-        }
-
-        if ($disk !== 'local') {
-            try {
-                $fileStream = fopen($finalFullPath, 'r');
-                Storage::disk($disk)->put($finalRelativePath, $fileStream);
-                if (is_resource($fileStream)) {
-                    fclose($fileStream);
-                }
-                if (Storage::disk($disk)->exists($finalRelativePath)) {
-                    Storage::disk('local')->delete($finalRelativePath);
-                }
-            } catch (\Throwable $e) {
-                Log::warning("DropLink upload to [{$disk}] failed: ".$e->getMessage().'. Storing locally.');
-            }
-        }
-
-        if ($canFinishEarly) {
-            exit;
-        }
-
-        return response()->json($responseData);
+        ]);
     }
 }

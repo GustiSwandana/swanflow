@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Folder;
 use App\Models\StoredFile;
+use App\Services\GoogleDriveStorageService;
 use Google\Client;
 use Google\Service\Drive;
 use Illuminate\Http\JsonResponse;
@@ -22,6 +23,8 @@ use ZipArchive;
 
 class DriveController extends Controller
 {
+    public function __construct(private GoogleDriveStorageService $driveStorage) {}
+
     /**
      * Display the user's SwanDrive dashboard, folders, and stored files.
      */
@@ -137,7 +140,7 @@ class DriveController extends Controller
             'received' => $receivedFilesCount,
         ];
 
-        // Storage quota calculation - Adapt to Google Drive
+        // Storage quota calculation - Adapt to Google Drive real usage & limit
         $isGoogleConnected = $this->isGoogleDriveConnected();
         $gDriveQuota = $this->getGoogleDriveQuotaInfo();
 
@@ -148,48 +151,23 @@ class DriveController extends Controller
             if ($user->storage_quota_mb !== $quotaMb) {
                 $user->update(['storage_quota_mb' => $quotaMb]);
             }
+
+            $usedDisplayBytes = max($totalBytes, (int) ($gDriveQuota['usage_bytes'] ?? 0));
         } else {
             // Default 15 GB if Google Drive standard, or user configured quota
             $quotaMb = (int) ($user->storage_quota_mb ?: 15360);
             $quotaBytes = $quotaMb * 1024 * 1024;
+            $usedDisplayBytes = $totalBytes;
         }
 
-        $storagePercent = min(100, max(0, round(($totalBytes / max(1, $quotaBytes)) * 100)));
+        $storagePercent = min(100, max(0, (int) round(($usedDisplayBytes / max(1, $quotaBytes)) * 100)));
+        $remainingBytes = max(0, $quotaBytes - $usedDisplayBytes);
 
-        if ($quotaBytes >= 1099511627776) {
-            $formattedQuotaSize = number_format($quotaBytes / 1099511627776, ($quotaBytes % 1099511627776 === 0 ? 0 : 1), ',', '.').' TB';
-        } elseif ($quotaBytes >= 1073741824) {
-            $formattedQuotaSize = number_format($quotaBytes / 1073741824, ($quotaBytes % 1073741824 === 0 ? 0 : 1), ',', '.').' GB';
-        } elseif ($quotaBytes >= 1048576) {
-            $formattedQuotaSize = number_format($quotaBytes / 1048576, 0, ',', '.').' MB';
-        } else {
-            $formattedQuotaSize = number_format($quotaBytes / 1024, 0, ',', '.').' KB';
-        }
-
-        // Formatted Remaining Size
-        $remainingBytes = max(0, $quotaBytes - $totalBytes);
-        if ($remainingBytes >= 1099511627776) {
-            $formattedRemainingSize = number_format($remainingBytes / 1099511627776, 1, ',', '.').' TB';
-        } elseif ($remainingBytes >= 1073741824) {
-            $formattedRemainingSize = number_format($remainingBytes / 1073741824, 1, ',', '.').' GB';
-        } elseif ($remainingBytes >= 1048576) {
-            $formattedRemainingSize = number_format($remainingBytes / 1048576, 1, ',', '.').' MB';
-        } else {
-            $formattedRemainingSize = number_format($remainingBytes / 1024, 0, ',', '.').' KB';
-        }
-
-        // Format total storage
-        if ($totalBytes >= 1099511627776) {
-            $formattedTotalSize = number_format($totalBytes / 1099511627776, 2, ',', '.').' TB';
-        } elseif ($totalBytes >= 1073741824) {
-            $formattedTotalSize = number_format($totalBytes / 1073741824, 2, ',', '.').' GB';
-        } elseif ($totalBytes >= 1048576) {
-            $formattedTotalSize = number_format($totalBytes / 1048576, 1, ',', '.').' MB';
-        } elseif ($totalBytes >= 1024) {
-            $formattedTotalSize = number_format($totalBytes / 1024, 0, ',', '.').' KB';
-        } else {
-            $formattedTotalSize = $totalBytes.' B';
-        }
+        $formattedQuotaSize = $this->driveStorage->formatBytes($quotaBytes, 0);
+        $formattedRemainingSize = $this->driveStorage->formatBytes($remainingBytes, 1);
+        $formattedTotalSize = $this->driveStorage->formatBytes($totalBytes, 1);
+        $formattedUsedSize = $this->driveStorage->formatBytes($usedDisplayBytes, 1);
+        $googleEmail = $gDriveQuota['email'] ?? null;
 
         $activeTab = $request->query('tab', 'files');
         $uploadLinks = $user->uploadLinks()->latest()->get();
@@ -204,6 +182,8 @@ class DriveController extends Controller
             'totalBytes',
             'totalFiles',
             'formattedTotalSize',
+            'formattedUsedSize',
+            'usedDisplayBytes',
             'quotaMb',
             'quotaBytes',
             'formattedQuotaSize',
@@ -218,7 +198,8 @@ class DriveController extends Controller
             'activeTab',
             'targetFileId',
             'isGoogleConnected',
-            'gDriveQuota'
+            'gDriveQuota',
+            'googleEmail'
         ));
     }
 
@@ -330,14 +311,7 @@ class DriveController extends Controller
      */
     protected function readStoredGoogleToken(): ?array
     {
-        $tokenFile = storage_path('app/google_drive_token.json');
-        if (! file_exists($tokenFile)) {
-            return null;
-        }
-
-        $decoded = json_decode((string) @file_get_contents($tokenFile), true);
-
-        return is_array($decoded) ? $decoded : null;
+        return $this->driveStorage->readStoredGoogleToken();
     }
 
     /**
@@ -345,14 +319,7 @@ class DriveController extends Controller
      */
     protected function resolveGoogleRefreshToken(): ?string
     {
-        $tokenData = $this->readStoredGoogleToken();
-        if (! empty($tokenData['refresh_token'])) {
-            return (string) $tokenData['refresh_token'];
-        }
-
-        $envToken = config('filesystems.disks.google.refreshToken');
-
-        return ! empty($envToken) ? (string) $envToken : null;
+        return $this->driveStorage->resolveGoogleRefreshToken();
     }
 
     /**
@@ -360,31 +327,15 @@ class DriveController extends Controller
      */
     public function isGoogleDriveConnected(): bool
     {
-        if (! empty($this->resolveGoogleRefreshToken())) {
-            return true;
-        }
-
-        $serviceAccount = config('filesystems.disks.google.serviceAccountKey');
-        $teamDriveId = config('filesystems.disks.google.teamDriveId');
-
-        return ! empty($serviceAccount) && file_exists($serviceAccount) && ! empty($teamDriveId);
+        return $this->driveStorage->isConnected();
     }
 
     /**
-     * Resolve active storage disk (with local fallback if Google Drive is not connected).
+     * Resolve active storage disk (strictly 'google' when connected, local fallback only when disconnected).
      */
     public function resolveStorageDisk(): string
     {
-        if ($this->isGoogleDriveConnected()) {
-            return 'google';
-        }
-
-        $defaultDisk = config('filesystems.default', 'local');
-        if ($defaultDisk === 'google') {
-            return 'local';
-        }
-
-        return $defaultDisk;
+        return $this->driveStorage->resolveTargetDisk();
     }
 
     /**
@@ -417,41 +368,7 @@ class DriveController extends Controller
      */
     protected function getGoogleClient(): ?Client
     {
-        $clientId = config('filesystems.disks.google.clientId');
-        $clientSecret = config('filesystems.disks.google.clientSecret');
-        $tokenData = $this->readStoredGoogleToken();
-        $refreshToken = $this->resolveGoogleRefreshToken();
-
-        if (empty($refreshToken) && (empty(config('filesystems.disks.google.serviceAccountKey')) || ! file_exists(config('filesystems.disks.google.serviceAccountKey')))) {
-            return null;
-        }
-
-        $client = new Client;
-        if (! empty($refreshToken)) {
-            $client->setClientId((string) $clientId);
-            $client->setClientSecret((string) $clientSecret);
-
-            if (is_array($tokenData) && ! empty($tokenData['access_token'])) {
-                $client->setAccessToken($tokenData);
-            }
-
-            if (empty($client->getAccessToken()) || $client->isAccessTokenExpired()) {
-                $refreshed = $client->fetchAccessTokenWithRefreshToken($refreshToken);
-                if (is_array($refreshed) && isset($refreshed['error'])) {
-                    $errDetail = $refreshed['error_description'] ?? $refreshed['error'];
-                    throw new \RuntimeException('Google OAuth token refresh gagal: '.$errDetail);
-                }
-                if (is_array($refreshed) && ! empty($refreshed['access_token'])) {
-                    $merged = array_merge($tokenData ?? [], $refreshed, ['refresh_token' => $refreshToken]);
-                    @file_put_contents(storage_path('app/google_drive_token.json'), json_encode($merged, JSON_PRETTY_PRINT));
-                }
-            }
-        } elseif (! empty(config('filesystems.disks.google.serviceAccountKey')) && file_exists(config('filesystems.disks.google.serviceAccountKey'))) {
-            $client->setAuthConfig(config('filesystems.disks.google.serviceAccountKey'));
-            $client->addScope(Drive::DRIVE);
-        }
-
-        return $client;
+        return $this->driveStorage->getGoogleClient();
     }
 
     /**
@@ -459,117 +376,73 @@ class DriveController extends Controller
      */
     public function getGoogleDriveQuotaInfo(?string &$lastError = null): ?array
     {
-        if (! $this->isGoogleDriveConnected()) {
-            $lastError = 'Token Google Drive belum tersimpan.';
-
-            return null;
-        }
-
-        $cached = Cache::get('google_drive_quota_info');
-        if (is_array($cached) && ! empty($cached['connected'])) {
-            return $cached;
-        }
-
-        try {
-            $client = $this->getGoogleClient();
-            if (! $client) {
-                $lastError = 'Konfigurasi Google Drive client belum lengkap.';
-
-                return null;
-            }
-
-            $service = new Drive($client);
-            $about = $service->about->get(['fields' => 'storageQuota,user']);
-            $storageQuota = $about->getStorageQuota();
-            $gUser = $about->getUser();
-
-            $limitBytes = (int) $storageQuota->getLimit();
-            $usageBytes = (int) $storageQuota->getUsage();
-            $usageInDrive = (int) $storageQuota->getUsageInDrive();
-
-            // If limit is 0 (Google Workspace unlimited / pooled storage), standard default to 5 TB
-            if ($limitBytes <= 0) {
-                $limitBytes = 5 * 1024 * 1024 * 1024 * 1024; // 5 TB
-            }
-
-            $info = [
-                'connected' => true,
-                'limit_bytes' => $limitBytes,
-                'usage_bytes' => $usageBytes,
-                'usage_in_drive_bytes' => $usageInDrive,
-                'email' => $gUser ? $gUser->getEmailAddress() : null,
-                'display_name' => $gUser ? $gUser->getDisplayName() : null,
-            ];
-
-            Cache::put('google_drive_quota_info', $info, 300);
-
-            return $info;
-        } catch (\Throwable $e) {
-            $lastError = $e->getMessage();
-            Log::error('Google Drive Quota fetch error: '.$e->getMessage());
-
-            return null;
-        }
+        return $this->driveStorage->getQuotaInfo($lastError);
     }
 
     /**
-     * Refresh and sync storage quota directly from Google Drive API,
-     * and push any pending local files to Google Drive.
+     * Perform complete two-way synchronization between Google Drive, SwanDrive DB,
+     * and Hostinger server cleanup (quota + push local + import cloud + prune ghosts + wipe server cache).
      */
     public function syncGoogleQuota(Request $request): RedirectResponse
     {
-        Cache::forget('google_drive_quota_info');
-        $lastError = null;
-        $quota = $this->getGoogleDriveQuotaInfo($lastError);
-
-        if ($quota && $quota['limit_bytes'] > 0) {
-            $limitGb = round($quota['limit_bytes'] / (1024 * 1024 * 1024));
-            $user = $request->user();
-            $user->update(['storage_quota_mb' => (int) round($quota['limit_bytes'] / (1024 * 1024))]);
-
-            // Push up to 10 pending local files to Google Drive during sync
-            $syncedFiles = 0;
-            $syncErrors = 0;
-            $localFiles = $user->storedFiles()->latest()->get();
-            foreach ($localFiles as $storedFile) {
-                if ($syncedFiles >= 10) {
-                    break;
-                }
-                if (! Storage::disk('local')->exists($storedFile->file_path)) {
-                    continue;
-                }
-                try {
-                    $localPath = Storage::disk('local')->path($storedFile->file_path);
-                    if (file_exists($localPath)) {
-                        $stream = fopen($localPath, 'r');
-                        Storage::disk('google')->put($storedFile->file_path, $stream);
-                        if (is_resource($stream)) {
-                            fclose($stream);
-                        }
-                        if (Storage::disk('google')->exists($storedFile->file_path)) {
-                            Storage::disk('local')->delete($storedFile->file_path);
-                            $syncedFiles++;
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    $syncErrors++;
-                    Log::error("syncGoogleQuota failed pushing file #{$storedFile->id} to Google Drive: ".$e->getMessage());
-                }
-            }
-
-            $extra = $syncedFiles > 0 ? " ({$syncedFiles} berkas lokal berhasil disinkronkan ke Google Drive)" : '';
-            if ($syncErrors > 0) {
-                return back()->with('error', "Kuota Google Drive tersinkron ({$limitGb} GB), tetapi {$syncErrors} berkas gagal diunggah ke Google Drive. Periksa log server.");
-            }
-
-            return back()->with('success', "Kapasitas SwanDrive berhasil disinkronkan dengan Google Drive ({$limitGb} GB){$extra}!");
-        }
-
         if (! $this->isGoogleDriveConnected()) {
             return back()->with('error', 'Google Drive belum terhubung. Silakan sambungkan Google Drive terlebih dahulu.');
         }
 
-        return back()->with('error', 'Gagal menyinkronkan Google Drive: '.($lastError ?: 'Koneksi API Google Drive ditolak. Silakan hubungkan ulang Google Drive.'));
+        @set_time_limit(300);
+        Cache::forget(GoogleDriveStorageService::QUOTA_CACHE_KEY);
+
+        $lastError = null;
+        $quota = $this->getGoogleDriveQuotaInfo($lastError);
+        if (! $quota || ($quota['limit_bytes'] ?? 0) <= 0) {
+            return back()->with('error', 'Gagal menyinkronkan Google Drive: '.($lastError ?: 'Koneksi API Google Drive ditolak. Silakan hubungkan ulang Google Drive.'));
+        }
+
+        $user = $request->user();
+        $limitGb = round($quota['limit_bytes'] / (1024 * 1024 * 1024));
+        $user->update(['storage_quota_mb' => (int) round($quota['limit_bytes'] / (1024 * 1024))]);
+
+        try {
+            $sync = $this->driveStorage->syncUserFiles($user);
+        } catch (\Throwable $e) {
+            Log::error('syncGoogleQuota file reconciliation failed: '.$e->getMessage());
+
+            return back()->with('error', "Kuota Google Drive tersinkron ({$limitGb} GB), tetapi sinkronisasi data berkas gagal: ".Str::limit($e->getMessage(), 150));
+        }
+
+        $details = [];
+        if ($sync['pushed_files'] > 0) {
+            $details[] = "{$sync['pushed_files']} berkas lokal dipindahkan ke Google Drive";
+        }
+        if ($sync['pushed_thumbs'] > 0) {
+            $details[] = "{$sync['pushed_thumbs']} thumbnail dipindahkan ke Google Drive";
+        }
+        if ($sync['imported_files'] > 0) {
+            $details[] = "{$sync['imported_files']} berkas baru diimpor dari Google Drive";
+        }
+        if ($sync['updated_files'] > 0) {
+            $details[] = "{$sync['updated_files']} metadata berkas diperbarui";
+        }
+        if ($sync['pruned_files'] > 0) {
+            $details[] = "{$sync['pruned_files']} catatan berkas terhapus dibersihkan";
+        }
+        if ($sync['cleaned_local_files'] > 0) {
+            $freed = $this->driveStorage->formatBytes($sync['cleaned_local_bytes']);
+            $details[] = "{$sync['cleaned_local_files']} sisa file server Hostinger dikosongkan ({$freed})";
+        }
+
+        if (! empty($sync['errors'])) {
+            $errorCount = count($sync['errors']);
+            $summary = ! empty($details) ? ' ('.implode(', ', $details).')' : '';
+
+            return back()->with('error', "Sinkronisasi Google Drive ({$limitGb} GB) selesai sebagian{$summary}, namun {$errorCount} berkas gagal diunggah. Periksa log server.");
+        }
+
+        if (empty($details)) {
+            return back()->with('success', "Google Drive tersinkron penuh ({$limitGb} GB). Semua data berkas sudah cocok dan penyimpanan server Hostinger bersih (0 B).");
+        }
+
+        return back()->with('success', "Sinkronisasi Google Drive ({$limitGb} GB) selesai: ".implode(', ', $details).'.');
     }
 
     /**
@@ -626,7 +499,11 @@ class DriveController extends Controller
         $customTitle = $request->filled('title') ? trim($request->input('title')) : null;
         $notes = $request->input('notes');
 
+        $user = $request->user();
+        $disk = $this->resolveStorageDisk();
         $storedCount = 0;
+        $failedErrors = [];
+
         foreach ($uploadedFiles as $uploadedFile) {
             if (! $uploadedFile) {
                 continue;
@@ -635,7 +512,7 @@ class DriveController extends Controller
             $originalName = $uploadedFile->getClientOriginalName();
             $extension = $uploadedFile->getClientOriginalExtension() ?: pathinfo($originalName, PATHINFO_EXTENSION);
             $mimeType = $uploadedFile->getClientMimeType();
-            $sizeBytes = $uploadedFile->getSize();
+            $sizeBytes = (int) $uploadedFile->getSize();
             $category = StoredFile::detectCategory($extension, $mimeType);
 
             // If user provided a custom title and only 1 file is uploaded, use it. Otherwise, use file's name.
@@ -643,21 +520,28 @@ class DriveController extends Controller
                 ? $customTitle
                 : pathinfo($originalName, PATHINFO_FILENAME);
 
-            $disk = $this->resolveStorageDisk();
+            $path = $this->driveStorage->buildFilePath($user->id, $originalName);
+
+            try {
+                // Stream directly from PHP temporary upload to target disk (zero Hostinger storage when Google Drive is active)
+                $this->driveStorage->storeFromPath($uploadedFile->getRealPath(), $path, $disk);
+            } catch (\Throwable $e) {
+                Log::error("DriveController::store upload to [{$disk}] failed for {$originalName}: ".$e->getMessage());
+                $failedErrors[] = "{$originalName} (".Str::limit($e->getMessage(), 100).')';
+
+                continue;
+            }
 
             $thumbnailPath = null;
             if ($category === 'image') {
                 try {
-                    $thumbnailPath = $this->generateWebpThumbnail($uploadedFile->getRealPath(), $request->user()->id, $disk);
+                    $thumbnailPath = $this->driveStorage->generateWebpThumbnail($uploadedFile->getRealPath(), $user->id, $disk);
                 } catch (\Throwable $e) {
                     Log::warning('Thumbnail generation error in DriveController::store: '.$e->getMessage());
                 }
             }
 
-            // Always store to local disk first so file is immediately safe
-            $path = $uploadedFile->store('drive/'.$request->user()->id, 'local');
-
-            $request->user()->storedFiles()->create([
+            $user->storedFiles()->create([
                 'folder_id' => $folderId,
                 'title' => $title,
                 'original_name' => $originalName,
@@ -673,32 +557,25 @@ class DriveController extends Controller
                 'notes' => $notes,
             ]);
 
-            // Sync to Google Drive if connected
-            if ($disk !== 'local') {
-                try {
-                    $localPath = Storage::disk('local')->path($path);
-                    if (file_exists($localPath)) {
-                        $stream = fopen($localPath, 'r');
-                        Storage::disk($disk)->put($path, $stream);
-                        if (is_resource($stream)) {
-                            fclose($stream);
-                        }
-                        if (Storage::disk($disk)->exists($path)) {
-                            Storage::disk('local')->delete($path);
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    Log::error("DriveController::store cloud sync to [{$disk}] failed: ".$e->getMessage().'. Kept on local disk.');
-                }
-            }
-
             $storedCount++;
         }
 
         $redirectParams = $folderId ? ['folder_id' => $folderId] : [];
+
+        if ($storedCount === 0 && ! empty($failedErrors)) {
+            return redirect()->route('drive.index', $redirectParams)
+                ->with('error', 'Gagal mengunggah ke Google Drive: '.implode('; ', $failedErrors));
+        }
+
+        if (! empty($failedErrors)) {
+            return redirect()->route('drive.index', $redirectParams)
+                ->with('error', "{$storedCount} berkas tersimpan ke Google Drive, namun gagal mengunggah: ".implode('; ', $failedErrors));
+        }
+
+        $targetLabel = $disk === 'google' ? 'Google Drive' : 'SwanDrive';
         $successMsg = $storedCount > 1
-            ? "{$storedCount} berkas berhasil disimpan ke SwanDrive!"
-            : 'File berhasil disimpan ke SwanDrive!';
+            ? "{$storedCount} berkas berhasil disimpan ke {$targetLabel}!"
+            : "File berhasil disimpan ke {$targetLabel}!";
 
         return redirect()->route('drive.index', $redirectParams)
             ->with('success', $successMsg);
@@ -797,20 +674,7 @@ class DriveController extends Controller
     protected function deleteFolderRecursively(Folder $folder): void
     {
         foreach ($folder->files as $file) {
-            try {
-                $fileDisk = $this->getDiskForFile($file);
-                if (Storage::disk($fileDisk)->exists($file->file_path)) {
-                    Storage::disk($fileDisk)->delete($file->file_path);
-                }
-                if ($file->thumbnail_path && Storage::disk($fileDisk)->exists($file->thumbnail_path)) {
-                    Storage::disk($fileDisk)->delete($file->thumbnail_path);
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Gagal menghapus file saat hapus folder di SwanDrive: '.$e->getMessage(), [
-                    'file_id' => $file->id,
-                    'file_path' => $file->file_path,
-                ]);
-            }
+            $this->driveStorage->deleteStoredFileMedia($file);
             $file->delete();
         }
 
@@ -976,21 +840,7 @@ class DriveController extends Controller
             abort(403, 'Akses ditolak.');
         }
 
-        $disk = $this->getDiskForFile($file);
-
-        try {
-            if (Storage::disk($disk)->exists($file->file_path)) {
-                Storage::disk($disk)->delete($file->file_path);
-            }
-            if ($file->thumbnail_path && Storage::disk($disk)->exists($file->thumbnail_path)) {
-                Storage::disk($disk)->delete($file->thumbnail_path);
-            }
-        } catch (\Throwable $e) {
-            Log::warning('Gagal menghapus file fisik di SwanDrive: '.$e->getMessage(), [
-                'file_id' => $file->id,
-                'file_path' => $file->file_path,
-            ]);
-        }
+        $this->driveStorage->deleteStoredFileMedia($file);
 
         $file->delete();
 
@@ -1042,21 +892,7 @@ class DriveController extends Controller
         if (! empty($fileIds)) {
             $files = $user->storedFiles()->whereIn('id', $fileIds)->get();
             foreach ($files as $file) {
-                $disk = $this->getDiskForFile($file);
-                try {
-                    if (Storage::disk($disk)->exists($file->file_path)) {
-                        Storage::disk($disk)->delete($file->file_path);
-                    }
-                    if ($file->thumbnail_path && Storage::disk($disk)->exists($file->thumbnail_path)) {
-                        Storage::disk($disk)->delete($file->thumbnail_path);
-                    }
-                } catch (\Throwable $e) {
-                    Log::warning('Gagal menghapus file saat batch delete SwanDrive: '.$e->getMessage(), [
-                        'file_id' => $file->id,
-                        'file_path' => $file->file_path,
-                    ]);
-                }
-
+                $this->driveStorage->deleteStoredFileMedia($file);
                 $file->delete();
                 $deletedFilesCount++;
             }
@@ -1321,12 +1157,11 @@ class DriveController extends Controller
         $fileUuid = $request->input('file_uuid');
         $originalName = $request->input('file_name');
 
-        $tempDir = 'temp_chunks/'.$user->id.'/'.$fileUuid;
+        // Stage incoming chunks in OS temp directory (outside Hostinger private storage)
+        $stagingDir = $this->driveStorage->getChunkStagingDirectory('u_'.$user->id, $fileUuid);
         $chunkFile = $request->file('chunk');
         $chunkFileName = "chunk_{$chunkIndex}.part";
-
-        // Save incoming chunk to temporary storage
-        Storage::disk('local')->putFileAs($tempDir, $chunkFile, $chunkFileName);
+        $chunkFile->move($stagingDir, $chunkFileName);
 
         // If not all chunks are uploaded yet, return progress status
         if ($chunkIndex + 1 < $totalChunks) {
@@ -1338,129 +1173,120 @@ class DriveController extends Controller
             ]);
         }
 
-        // All chunks arrived, assemble the complete file
+        // All chunks arrived: assemble in OS temp dir and stream directly to target disk
         @set_time_limit(600);
         @ini_set('memory_limit', '512M');
         ignore_user_abort(true);
 
-        $extension = pathinfo($originalName, PATHINFO_EXTENSION);
-        $safeExtension = $extension ? strtolower($extension) : 'bin';
-        $finalFilename = Str::uuid().'.'.$safeExtension;
-        $finalRelativePath = 'drive/'.$user->id.'/'.$finalFilename;
-        $finalFullPath = Storage::disk('local')->path($finalRelativePath);
+        $assembledPath = $stagingDir.DIRECTORY_SEPARATOR.'assembled.tmp';
 
-        // Ensure user's destination folder exists
-        $destDir = dirname($finalFullPath);
-        if (! is_dir($destDir)) {
-            mkdir($destDir, 0755, true);
-        }
+        try {
+            $outHandle = fopen($assembledPath, 'wb');
+            if (! $outHandle) {
+                return response()->json(['error' => 'Gagal menyiapkan berkas sementara.'], 500);
+            }
 
-        $outHandle = fopen($finalFullPath, 'wb');
-        if (! $outHandle) {
-            return response()->json(['error' => 'Gagal membuat berkas final.'], 500);
-        }
+            try {
+                for ($i = 0; $i < $totalChunks; $i++) {
+                    $partPath = $stagingDir.DIRECTORY_SEPARATOR."chunk_{$i}.part";
+                    if (! file_exists($partPath)) {
+                        return response()->json(['error' => "Potongan berkas ke-{$i} hilang."], 400);
+                    }
 
-        for ($i = 0; $i < $totalChunks; $i++) {
-            $partPath = Storage::disk('local')->path("{$tempDir}/chunk_{$i}.part");
-            if (! file_exists($partPath)) {
+                    $inHandle = fopen($partPath, 'rb');
+                    if ($inHandle) {
+                        try {
+                            while (! feof($inHandle)) {
+                                $buffer = fread($inHandle, 1048576);
+                                if ($buffer !== false && $buffer !== '') {
+                                    fwrite($outHandle, $buffer);
+                                }
+                            }
+                        } finally {
+                            fclose($inHandle);
+                        }
+                    }
+                    @unlink($partPath);
+                }
+            } finally {
                 fclose($outHandle);
-                @unlink($finalFullPath);
-
-                return response()->json(['error' => "Potongan berkas ke-{$i} hilang."], 400);
             }
 
-            $inHandle = fopen($partPath, 'rb');
-            if ($inHandle) {
-                while (! feof($inHandle)) {
-                    $buffer = fread($inHandle, 1048576); // 1MB buffer
-                    fwrite($outHandle, $buffer);
-                }
-                fclose($inHandle);
+            $sizeBytes = (int) filesize($assembledPath);
+
+            // Storage Quota Enforcement
+            $userQuotaBytes = ($user->storage_quota_mb ?: 15360) * 1024 * 1024;
+            $currentUsedBytes = (int) $user->storedFiles()->sum('size_bytes');
+            if (($currentUsedBytes + $sizeBytes) > $userQuotaBytes) {
+                return response()->json(['error' => 'Kapasitas penyimpanan SwanDrive Anda tidak mencukupi untuk menyimpan berkas ini.'], 422);
             }
-        }
-        fclose($outHandle);
 
-        // Clean up temporary chunk files
-        Storage::disk('local')->deleteDirectory($tempDir);
+            $extension = pathinfo($originalName, PATHINFO_EXTENSION);
+            $safeExtension = $extension ? strtolower($extension) : 'bin';
+            $mimeType = @mime_content_type($assembledPath) ?: 'application/octet-stream';
+            $category = StoredFile::detectCategory($safeExtension, $mimeType);
 
-        $sizeBytes = filesize($finalFullPath);
+            $disk = $this->resolveStorageDisk();
+            $finalRelativePath = $this->driveStorage->buildFilePath($user->id, $originalName);
 
-        // Storage Quota Enforcement
-        $userQuotaBytes = ($user->storage_quota_mb ?: 15360) * 1024 * 1024;
-        $currentUsedBytes = (int) $user->storedFiles()->sum('size_bytes');
-        if (($currentUsedBytes + $sizeBytes) > $userQuotaBytes) {
-            @unlink($finalFullPath);
-
-            return response()->json(['error' => 'Kapasitas penyimpanan SwanDrive Anda tidak mencukupi untuk menyimpan berkas ini.'], 422);
-        }
-
-        $mimeType = mime_content_type($finalFullPath) ?: 'application/octet-stream';
-        $category = StoredFile::detectCategory($safeExtension, $mimeType);
-
-        $disk = $this->resolveStorageDisk();
-
-        // Generate webp thumbnail if file is an image using full local file path
-        $thumbnailPath = null;
-        if ($category === 'image') {
+            // Stream directly to Google Drive (or local only when Google Drive is disconnected)
             try {
-                $thumbnailPath = $this->generateWebpThumbnail($finalFullPath, $user->id, $disk);
+                $this->driveStorage->storeFromPath($assembledPath, $finalRelativePath, $disk);
             } catch (\Throwable $e) {
-                Log::warning('Thumbnail generation error in uploadChunk: '.$e->getMessage());
+                Log::error("uploadChunk direct upload to [{$disk}] failed: ".$e->getMessage());
+
+                return response()->json([
+                    'error' => 'Gagal mengunggah berkas ke Google Drive: '.Str::limit($e->getMessage(), 180),
+                ], 502);
             }
+
+            // Generate WebP thumbnail directly onto $disk (never stored on Hostinger when Google Drive is active)
+            $thumbnailPath = null;
+            if ($category === 'image') {
+                try {
+                    $thumbnailPath = $this->driveStorage->generateWebpThumbnail($assembledPath, $user->id, $disk);
+                } catch (\Throwable $e) {
+                    Log::warning('Thumbnail generation error in uploadChunk: '.$e->getMessage());
+                }
+            }
+
+            $title = $request->filled('title')
+                ? trim($request->input('title'))
+                : pathinfo($originalName, PATHINFO_FILENAME);
+
+            $storedFile = $user->storedFiles()->create([
+                'folder_id' => $folderId,
+                'title' => $title,
+                'original_name' => $originalName,
+                'file_path' => $finalRelativePath,
+                'thumbnail_path' => $thumbnailPath,
+                'mime_type' => $mimeType,
+                'extension' => $safeExtension,
+                'size_bytes' => $sizeBytes,
+                'category' => $category,
+                'share_token' => Str::random(40),
+                'is_public' => false,
+                'download_count' => 0,
+                'notes' => $request->input('notes'),
+            ]);
+        } finally {
+            // Guaranteed cleanup of chunks & assembled temp file on both success and error
+            $this->driveStorage->removeDirectoryRecursively($stagingDir);
         }
 
-        $title = $request->filled('title')
-            ? trim($request->input('title'))
-            : pathinfo($originalName, PATHINFO_FILENAME);
+        // Opportunistically clean abandoned chunks older than 2 hours
+        $this->driveStorage->pruneStaleChunkDirectories(7200);
 
-        // Always create DB record first so file is NEVER lost
-        $storedFile = $user->storedFiles()->create([
-            'folder_id' => $folderId,
-            'title' => $title,
-            'original_name' => $originalName,
-            'file_path' => $finalRelativePath,
-            'thumbnail_path' => $thumbnailPath,
-            'mime_type' => $mimeType,
-            'extension' => $safeExtension,
-            'size_bytes' => $sizeBytes,
-            'category' => $category,
-            'share_token' => Str::random(40),
-            'is_public' => false,
-            'download_count' => 0,
-            'notes' => $request->input('notes'),
-        ]);
-
-        // Sync directly to Google Drive BEFORE returning response so LiteSpeed never aborts cloud transfer
-        $cloudSynced = false;
-        $cloudSyncError = null;
-        if ($disk !== 'local') {
-            try {
-                $fileStream = fopen($finalFullPath, 'r');
-                Storage::disk($disk)->put($finalRelativePath, $fileStream);
-                if (is_resource($fileStream)) {
-                    fclose($fileStream);
-                }
-                if (Storage::disk($disk)->exists($finalRelativePath)) {
-                    Storage::disk('local')->delete($finalRelativePath);
-                    $cloudSynced = true;
-                }
-            } catch (\Throwable $e) {
-                $cloudSyncError = $e->getMessage();
-                Log::error("uploadChunk transfer to [{$disk}] failed: ".$e->getMessage().'. Kept file on local disk.');
-            }
-        }
-
-        $message = $disk === 'local'
-            ? 'Berkas berhasil disimpan ke SwanDrive!'
-            : ($cloudSynced
-                ? 'Berkas berhasil diunggah & disinkronkan ke Google Drive!'
-                : 'Berkas tersimpan di server, namun sinkronisasi Google Drive gagal: '.Str::limit((string) $cloudSyncError, 120));
+        $cloudSynced = $disk === 'google';
+        $message = $cloudSynced
+            ? 'Berkas berhasil diunggah langsung ke Google Drive!'
+            : 'Berkas berhasil disimpan ke SwanDrive!';
 
         return response()->json([
             'status' => 'completed',
             'progress' => 100,
+            'storage' => $disk,
             'cloud_synced' => $cloudSynced,
-            'cloud_error' => $cloudSyncError,
             'message' => $message,
             'file' => [
                 'id' => $storedFile->id,
@@ -1480,120 +1306,26 @@ class DriveController extends Controller
         ]);
 
         $user = $request->user();
-        $tempDir = 'temp_chunks/'.$user->id.'/'.$request->input('file_uuid');
-        Storage::disk('local')->deleteDirectory($tempDir);
+        $fileUuid = $request->input('file_uuid');
+        $stagingDir = $this->driveStorage->getChunkStagingDirectory('u_'.$user->id, $fileUuid);
+        $this->driveStorage->removeDirectoryRecursively($stagingDir);
+
+        // Also clean any legacy local temp_chunks directory
+        Storage::disk('local')->deleteDirectory('temp_chunks/'.$user->id.'/'.$fileUuid);
 
         return response()->json(['status' => 'aborted']);
     }
 
     /**
-     * Generate an optimized WebP thumbnail for images using PHP's native GD extension and upload directly to target disk.
+     * Generate an optimized WebP thumbnail directly on the target storage disk.
      */
     protected function generateWebpThumbnail(string $sourcePath, int $userId, ?string $disk = null): ?string
     {
-        if (! extension_loaded('gd') || ! function_exists('imagewebp')) {
-            return null;
-        }
-
-        if (! file_exists($sourcePath)) {
-            return null;
-        }
-
-        $imageInfo = @getimagesize($sourcePath);
-        if (! $imageInfo) {
-            return null;
-        }
-
-        [$origWidth, $origHeight, $imageType] = $imageInfo;
-        if ($origWidth <= 0 || $origHeight <= 0) {
-            return null;
-        }
-
-        $srcImage = null;
-        switch ($imageType) {
-            case IMAGETYPE_JPEG:
-                $srcImage = @imagecreatefromjpeg($sourcePath);
-                break;
-            case IMAGETYPE_PNG:
-                $srcImage = @imagecreatefrompng($sourcePath);
-                break;
-            case IMAGETYPE_WEBP:
-                $srcImage = @imagecreatefromwebp($sourcePath);
-                break;
-            case IMAGETYPE_GIF:
-                $srcImage = @imagecreatefromgif($sourcePath);
-                break;
-        }
-
-        if (! $srcImage) {
-            return null;
-        }
-
-        // Target thumbnail max dimension: 320px
-        $maxDimension = 320;
-        $scalingFactor = min($maxDimension / $origWidth, $maxDimension / $origHeight, 1.0);
-        $newWidth = max(1, (int) round($origWidth * $scalingFactor));
-        $newHeight = max(1, (int) round($origHeight * $scalingFactor));
-
-        $thumbImage = imagecreatetruecolor($newWidth, $newHeight);
-        if (! $thumbImage) {
-            imagedestroy($srcImage);
-
-            return null;
-        }
-
-        // Preserve alpha transparency for PNG/WebP
-        imagealphablending($thumbImage, false);
-        imagesavealpha($thumbImage, true);
-        $transparent = imagecolorallocatealpha($thumbImage, 255, 255, 255, 127);
-        imagefilledrectangle($thumbImage, 0, 0, $newWidth, $newHeight, $transparent);
-        imagealphablending($thumbImage, true);
-
-        imagecopyresampled(
-            $thumbImage,
-            $srcImage,
-            0, 0, 0, 0,
-            $newWidth,
-            $newHeight,
-            $origWidth,
-            $origHeight
-        );
-
-        $thumbFilename = 'thumb_'.Str::uuid().'.webp';
-        $thumbRelativePath = "drive/{$userId}/thumbs/{$thumbFilename}";
-
-        ob_start();
-        imagewebp($thumbImage, null, 82);
-        $thumbData = ob_get_clean();
-
-        imagedestroy($srcImage);
-        imagedestroy($thumbImage);
-
-        if ($thumbData) {
-            // Always save thumbnail to local storage first for instant dashboard previews
-            try {
-                Storage::disk('local')->put($thumbRelativePath, $thumbData);
-            } catch (\Throwable $e) {
-                Log::warning('Failed saving thumbnail to local: '.$e->getMessage());
-            }
-
-            $targetDisk = $disk ?: $this->resolveStorageDisk();
-            if ($targetDisk !== 'local') {
-                try {
-                    Storage::disk($targetDisk)->put($thumbRelativePath, $thumbData);
-                } catch (\Throwable $e) {
-                    Log::warning("Thumbnail sync to [{$targetDisk}] failed: ".$e->getMessage());
-                }
-            }
-
-            return $thumbRelativePath;
-        }
-
-        return null;
+        return $this->driveStorage->generateWebpThumbnail($sourcePath, $userId, $disk ?: $this->resolveStorageDisk());
     }
 
     /**
-     * Serve file inline preview or thumbnail with local byte-range support and cloud fallback.
+     * Serve file inline preview or thumbnail directly from storage without re-caching onto Hostinger disk.
      */
     protected function respondWithFilePreview(StoredFile $file, bool $isThumb = false, bool $isPublic = false): Response
     {
@@ -1601,7 +1333,7 @@ class DriveController extends Controller
 
         // 1. Handle Thumbnail Request
         if ($isThumb) {
-            // A. Check if pre-generated local thumbnail exists
+            // A. Check if pre-generated local thumbnail exists (local-only mode / legacy)
             if ($file->thumbnail_path && Storage::disk('local')->exists($file->thumbnail_path)) {
                 $localThumbPath = Storage::disk('local')->path($file->thumbnail_path);
                 if (! app()->environment('testing') && file_exists($localThumbPath)) {
@@ -1619,33 +1351,38 @@ class DriveController extends Controller
                 ]);
             }
 
-            // B. Check if thumbnail exists on Google Drive (stream & cache locally)
+            // B. Stream thumbnail directly from Google Drive (never copy onto Hostinger disk)
             if ($file->thumbnail_path && $this->isGoogleDriveConnected() && Storage::disk('google')->exists($file->thumbnail_path)) {
-                try {
+                $thumbHeaders = [
+                    'Content-Type' => 'image/webp',
+                    'Content-Disposition' => 'inline; filename="'.addslashes(pathinfo($file->original_name, PATHINFO_FILENAME)).'_thumb.webp"',
+                    'Cache-Control' => 'public, max-age=86400',
+                ];
+
+                if (app()->environment('testing')) {
+                    return Storage::disk('google')->response($file->thumbnail_path, pathinfo($file->original_name, PATHINFO_FILENAME).'_thumb.webp', $thumbHeaders);
+                }
+
+                return response()->stream(function () use ($file) {
                     $thumbStream = Storage::disk('google')->readStream($file->thumbnail_path);
                     if (is_resource($thumbStream)) {
-                        Storage::disk('local')->put($file->thumbnail_path, $thumbStream);
-                        if (is_resource($thumbStream)) {
+                        try {
+                            while (! feof($thumbStream)) {
+                                echo fread($thumbStream, 262144);
+                                if (ob_get_level() > 0) {
+                                    ob_flush();
+                                }
+                                flush();
+                            }
+                        } finally {
                             fclose($thumbStream);
                         }
-                        if (Storage::disk('local')->exists($file->thumbnail_path)) {
-                            $localThumbPath = Storage::disk('local')->path($file->thumbnail_path);
-                            if (! app()->environment('testing') && file_exists($localThumbPath)) {
-                                return response()->file($localThumbPath, [
-                                    'Content-Type' => 'image/webp',
-                                    'Content-Disposition' => 'inline',
-                                    'Cache-Control' => 'public, max-age=86400',
-                                ]);
-                            }
-                        }
                     }
-                } catch (\Throwable $e) {
-                    Log::warning('Thumbnail stream from google failed: '.$e->getMessage());
-                }
+                }, 200, $thumbHeaders);
             }
 
-            // C. On-the-fly thumbnail generation for local images if thumbnail_path was missing
-            if ($file->category === 'image' && Storage::disk('local')->exists($file->file_path)) {
+            // C. On-the-fly thumbnail generation ONLY when Google Drive is disconnected and file is local
+            if (! $this->isGoogleDriveConnected() && $file->category === 'image' && Storage::disk('local')->exists($file->file_path)) {
                 $fullLocal = Storage::disk('local')->path($file->file_path);
                 if (file_exists($fullLocal)) {
                     $genThumb = $this->generateWebpThumbnail($fullLocal, $file->user_id, 'local');
