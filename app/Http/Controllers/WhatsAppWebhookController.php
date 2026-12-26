@@ -71,10 +71,18 @@ class WhatsAppWebhookController extends Controller
             str_contains($message, 'SwanFlow Tracker') ||
             str_contains($message, 'fonnte.com') ||
             str_contains($message, 'Berhasil Dicatat') ||
+            str_contains($message, 'Berhasil Diperbarui') ||
+            str_contains($message, 'Berhasil Dihapus') ||
             str_contains($message, 'Ringkasan Saldo') ||
             str_contains($message, 'Rekap Keuangan') ||
+            str_contains($message, 'Rekap Transaksi') ||
+            str_contains($message, 'Daftar Transaksi') ||
+            str_contains($message, 'Detail Transaksi') ||
+            str_contains($message, 'Hasil Pencarian') ||
+            str_contains($message, 'Transaksi Tidak Ditemukan') ||
             str_contains($message, 'Panduan Chat SwanFlow') ||
             str_contains($message, 'Format Tidak Dikenali') ||
+            str_contains($message, 'Format Belum Dikenali') ||
             str_contains($message, 'Akses Ditolak')
         )) {
             return response()->json([
@@ -130,6 +138,7 @@ class WhatsAppWebhookController extends Controller
         // Return Fonnte auto-reply compatible JSON structure
         return response()->json([
             'status' => $result['success'] ? 'success' : 'failed',
+            'action' => $result['action'] ?? null,
             'reply' => $result['reply'],
             'transaction_id' => $result['transaction']?->id,
             'amount' => $result['transaction']?->amount,

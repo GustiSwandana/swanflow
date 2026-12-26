@@ -196,7 +196,7 @@
                 </div>
                 <div>
                     <h3 class="text-sm font-black text-slate-900 dark:text-white">Bot WhatsApp SwanFlow</h3>
-                    <p class="text-[11px] font-semibold text-slate-400 dark:text-slate-500">Catat transaksi otomatis lewat chat &amp; foto struk</p>
+                    <p class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Kelola transaksi lengkap (CRUD &amp; transfer) lewat chat</p>
                 </div>
             </div>
             @if(!empty($user->whatsapp_number))
@@ -242,8 +242,19 @@
                     <li>Buka <a href="https://fonnte.com" target="_blank" class="text-emerald-600 dark:text-emerald-400 underline font-semibold">fonnte.com</a> lalu scan QR code WhatsApp perangkat Anda.</li>
                     <li>Di menu <b>Webhook</b> Fonnte, paste URL webhook di atas.</li>
                     <li>Pastikan nomor WhatsApp Anda di form profil di atas sudah terisi dan tersimpan.</li>
-                    <li>Kirim chat ke nomor bot (contoh: <code class="font-mono text-emerald-600 dark:text-emerald-400">kopi 25rb bca</code> atau <code class="font-mono text-emerald-600 dark:text-emerald-400">saldo</code>).</li>
+                    <li>Kirim chat ke nomor bot atau ketik <code class="font-mono text-emerald-600 dark:text-emerald-400">bantuan</code> untuk panduan lengkap.</li>
                 </ol>
+                <div class="pt-2 mt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-1.5">
+                    <p class="text-[11px] font-bold text-slate-700 dark:text-slate-200">Contoh Perintah CRUD Transaksi:</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                        <div><span class="font-bold text-emerald-700 dark:text-emerald-400">Tambah:</span> <code class="font-mono">kopi 25rb bca</code></div>
+                        <div><span class="font-bold text-sky-700 dark:text-sky-400">Transfer:</span> <code class="font-mono">transfer 500rb bca ke gopay</code></div>
+                        <div><span class="font-bold text-teal-700 dark:text-teal-400">Lihat/Cari:</span> <code class="font-mono">list</code>, <code class="font-mono">cari kopi</code>, <code class="font-mono">#12</code></div>
+                        <div><span class="font-bold text-amber-700 dark:text-amber-400">Edit:</span> <code class="font-mono">edit terakhir 30rb gopay</code></div>
+                        <div><span class="font-bold text-rose-700 dark:text-rose-400">Hapus:</span> <code class="font-mono">hapus #12</code> atau <code class="font-mono">undo</code></div>
+                        <div><span class="font-bold text-slate-700 dark:text-slate-200">Ringkasan:</span> <code class="font-mono">saldo</code>, <code class="font-mono">rekap bulan ini</code></div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
